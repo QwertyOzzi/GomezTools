@@ -1,0 +1,141 @@
+ЛИЦЕНЗИЯ GOMEZTOOLS
+(English version below)
+
+Copyright (c) 2026 Zagomez. Все права защищены.
+
+Официальная страница: https://github.com/QwertyOzzi/GomezTools
+Связь с автором: Телеграм @attackpharse, почта goponos12@proton.me
+
+Код GomezTools открыт, чтобы его можно было прочитать и проверить. Это не значит,
+что он ничей: автор у него один, и права остаются у автора.
+
+
+МОЖНО БЕЗ СПРОСА
+
+1. Скачать GomezTools с официальной страницы и бесплатно пользоваться им для себя.
+2. Читать код, учиться по нему и проверять, что он делает.
+3. Менять свою копию для себя, никому её не передавая.
+4. Давать ссылку на официальную страницу.
+5. Показать кусок кода до 30 строк в статье, на форуме или в сообщении, если рядом
+   указаны имя автора и ссылка на официальную страницу.
+
+
+НЕЛЬЗЯ БЕЗ ПИСЬМЕННОГО РАЗРЕШЕНИЯ АВТОРА
+
+1. Выдавать GomezTools, его часть или переделку за свою работу.
+2. Убирать или менять имя автора, его контакты, эту лицензию и строки об авторстве
+   в файлах.
+3. Выкладывать и раздавать GomezTools, его части и переделки: на сайтах, форумах,
+   в сообществах, каналах, сборках и других репозиториях. Вместо файла давай ссылку.
+4. Продавать GomezTools, брать деньги за доступ к нему или включать его в платное.
+5. Вставлять код GomezTools в другие скрипты и программы, которые получит кто-то
+   кроме тебя.
+
+Разрешение спрашивают по контактам выше. Молчание автора разрешением не считается.
+
+
+GITHUB
+
+Правила GitHub разрешают любому пользователю смотреть открытый репозиторий и делать
+его форк внутри GitHub. Имя автора, контакты и лицензия остаются в форке на месте,
+и всё, что написано выше, действует и для него.
+
+Присылая правку в репозиторий (pull request), ты разрешаешь автору использовать её
+в GomezTools без ограничений и подтверждаешь, что написал её сам.
+
+
+НАРУШЕНИЕ
+
+Кто нарушил эти условия, теряет право пользоваться GomezTools. Автор может
+потребовать убрать копию, в том числе через жалобу площадке, где она лежит.
+
+
+БЕЗ ГАРАНТИЙ
+
+GomezTools отдаётся «как есть». Автор не обещает, что он подойдёт, будет работать без
+ошибок или устроит администрацию сервера, и не отвечает за потери, в том числе за
+наказания на игровом аккаунте. За соблюдение правил сервера отвечает тот, кто играет.
+
+GomezTools не связан с Arizona RP, Rockstar Games, Take-Two Interactive, OBS Project,
+Telegram и ВКонтакте и не одобрен ими. Названия и товарные знаки принадлежат их
+владельцам.
+
+
+ЧУЖИЕ ЧАСТИ
+
+На части, у которых есть свой автор, действуют их собственные условия. Эта лицензия
+их не меняет и не ограничивает.
+
+* GomezTools/call/words.bin: список обычных русских и английских слов, сжатый в
+  отпечатки. Сделан из данных wordfreq (автор Robyn Speer,
+  https://github.com/rspeer/wordfreq) и распространяется, как и они, по лицензии
+  Creative Commons Attribution-ShareAlike 4.0
+  (https://creativecommons.org/licenses/by-sa/4.0/). Источники данных wordfreq:
+  Google Books Ngrams (http://books.google.com/ngrams), Leeds Internet Corpus,
+  Википедия, ParaCrawl, OPUS OpenSubtitles 2018 (http://www.opensubtitles.org/),
+  списки SUBTLEX (Marc Brysbaert и соавторы, доступны свободно).
+* Значок двери в HUD: Material Icons, Google, лицензия Apache 2.0
+  (https://www.apache.org/licenses/LICENSE-2.0).
+* Идея анти-АФК и его команды: ArzAntiAFK 1.0, автор zukan,
+  https://www.blast.hk/threads/260183. Код в GomezTools написан заново.
+* Расширение для жалоб выросло из Arizona RP Queue 3.1, с разрешения его автора.
+* Лого сервера, картинки оружия и шрифт интерфейса принадлежат их владельцам.
+  В репозитории их нет: HUD берёт их из самой игры и с сайта сервера.
+
+
+------------------------------------------------------------------------------------
+
+
+GOMEZTOOLS LICENSE
+
+Copyright (c) 2026 Zagomez. All rights reserved.
+
+Official page: https://github.com/QwertyOzzi/GomezTools
+Contact: Telegram @attackpharse, e-mail goponos12@proton.me
+
+The source is open for reading and checking. It is not free for the taking: the
+author keeps all rights that are not granted below.
+
+You may, without asking:
+
+1. Download GomezTools from the official page and use it yourself, free of charge.
+2. Read the code, learn from it and check what it does.
+3. Change your own copy for yourself, as long as you do not pass it on.
+4. Link to the official page.
+5. Quote up to 30 lines of code in an article, a post or a message, with the author's
+   name and a link to the official page next to it.
+
+You may not, without the author's written permission:
+
+1. Present GomezTools, a part of it or a modified version as your own work.
+2. Remove or change the author's name, contacts, this license or the authorship lines
+   in the files.
+3. Publish or redistribute GomezTools, its parts or modified versions: on websites,
+   forums, in communities, channels, mod packs or other repositories. Share the link
+   instead.
+4. Sell GomezTools, charge for access to it or make it part of anything paid.
+5. Put GomezTools code into other scripts or programs that anyone but you will get.
+
+Ask for permission through the contacts above. No answer does not mean consent.
+
+GitHub's own terms let any user view a public repository and fork it within GitHub.
+The author's name, contacts and this license stay in the fork, and everything above
+applies to it too. By sending a pull request you confirm that you wrote the change
+yourself and allow the author to use it in GomezTools without limitation.
+
+Anyone who breaks these terms loses the right to use GomezTools. The author may demand
+that the copy be removed, including through a complaint to the site that hosts it.
+
+GomezTools is provided "as is", without warranty of any kind. The author is not liable
+for any loss, including penalties on a game account. Following the rules of the server
+is up to the person who plays. GomezTools is not affiliated with or endorsed by Arizona
+RP, Rockstar Games, Take-Two Interactive, OBS Project, Telegram or VK. All names and
+trademarks belong to their owners.
+
+Parts made by others keep their own terms, which this license neither changes nor
+limits. They are listed above under «ЧУЖИЕ ЧАСТИ»: the word list
+GomezTools/call/words.bin is derived from wordfreq by Robyn Speer and is available
+under CC BY-SA 4.0, and the door icon of the HUD comes from Google's Material Icons
+under Apache 2.0.
+
+If the two versions differ, the Russian one applies.

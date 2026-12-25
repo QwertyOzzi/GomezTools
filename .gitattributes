@@ -1,0 +1,8 @@
+# Файлы хранятся байт в байт: по ним сверяется обновление
+* -text
+*.bin binary
+*.png binary
+# В архив для игроков картинки и служебное не кладём
+/docs export-ignore
+/.gitattributes export-ignore
+/.gitignore export-ignore

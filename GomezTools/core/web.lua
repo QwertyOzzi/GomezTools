@@ -1,0 +1,67 @@
+-- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
+-- Запрос в интернет из игры. MoonLoader умеет только скачать ответ в файл, поэтому читаем его и сразу удаляем.
+local G = ...
+local U = G.util
+
+local web = {}
+
+local found, moonloader = pcall(require, 'moonloader')
+local status = found and type(moonloader) == 'table' and moonloader.download_status or {}
+local SAVED, OVER = status.STATUS_ENDDOWNLOADDATA or 6, status.STATUSEX_ENDDOWNLOAD or 58
+
+-- Ответы, которые не успели дочитать в прошлый раз: в них могут быть чужие сообщения.
+do
+    local list = G.win.scan(G.win.ansiToUtf8(G.store.folder))
+    local item = list and list()
+    while item do
+        if item.name:find('^web_%d+%.tmp$') or item.name:find('^vk_%d+%.tmp$') then os.remove(G.store.folder .. '\\' .. item.name) end
+        item = list()
+    end
+end
+
+local count = 0
+web.active = 0 -- сколько скачиваний MoonLoader ещё не закончил
+
+-- owner: чей запрос. done(body): текст ответа или nil, если ответа нет. Приходит ровно один раз и всегда позже,
+-- на одном из следующих кадров. big: ответ большой, читаем его, только когда MoonLoader закончил совсем.
+function web.get(owner, url, done, seconds, big)
+    if web.closed then return end
+    count, web.active = count + 1, web.active + 1
+    local path = ('%s\\web_%d.tmp'):format(G.store.folder, count)
+    local body, ready, over, late
+    -- Пока MoonLoader зовёт эту функцию, он держит свой замок: новый запрос прямо отсюда падает с «device or
+    -- resource busy». Поэтому здесь только забираем ответ, а отдаём его ниже, из своего потока.
+    local ok, why = pcall(downloadUrlToFile, url, path, function(_, state)
+        if not ready and (state == SAVED and not big or state == OVER) then
+            body = U.fs.read(path)
+            if body == '' then body = nil end
+            ready = body ~= nil or state == OVER
+        end
+        if state == OVER and not over then
+            over, web.active = true, web.active - 1
+            os.remove(path)
+        end
+        if late or web.closed then return false end -- ответ больше не нужен: false обрывает скачивание
+    end)
+    if not ok then
+        ready, web.active = true, web.active - 1
+        U.log('запрос в интернет не начался: ' .. tostring(why))
+    end
+    G.events.thread(owner, function()
+        local till = os.clock() + (seconds or 15)
+        repeat wait(0) until ready or os.clock() >= till
+        late = not ready
+        os.remove(path)
+        G.events.soft(owner, 'ответ из интернета', done, body)
+    end)
+end
+
+-- Перед перезапуском: новых запросов не начинать, начатые оборвать.
+function web.close() web.closed = true end
+
+-- Текст для адреса: %D0%A5%D0%BE...
+function web.escape(text)
+    return (tostring(text):gsub('[^%w%-%._~]', function(c) return ('%%%02X'):format(c:byte()) end))
+end
+
+return web

@@ -1,0 +1,11 @@
+# Личное и временное: сюда не попадает никогда
+GomezTools/data/
+secrets.json
+*.pem
+*.key
+*.log
+*.tmp
+.env
+Thumbs.db
+desktop.ini
+.DS_Store

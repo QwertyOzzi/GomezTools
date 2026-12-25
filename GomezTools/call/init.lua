@@ -1,0 +1,202 @@
+-- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
+-- Блок «Тебя зовут»: замечает, что твоё имя написали в чат, рацию или смс, даже с ошибкой.
+--   /gomez call Текст      проверить, отзовётся ли на такое сообщение
+-- Кто говорит, разбирает core\lines.lua, похоже ли слово на имя, решает call\names.lua.
+local G = ...
+local U, account = G.util, G.account
+
+local cfg = G.store.section('call', {
+    words = '',                       -- на что ещё отзываться, кроме ника
+    skip = '',                        -- на что не отзываться
+    level = 1,                        -- 0 точно, 1 с опечатками, 2 всё похожее
+    say = true, radio = true, sms = true, other = true, -- где слушать
+    show = true, volume = 60, calm = true,              -- окно, звук и не шуметь посреди разговора
+    blink = true, telegram = true, lost = true,         -- пока игра свёрнута
+    always = false,                                     -- в Телеграм и тогда, когда игра открыта
+})
+
+local call = { cfg = cfg, log = {}, shown = nil }
+
+local names = G.load('call/names')
+local sound = G.load('call/sound')
+local telegram = G.load('call/telegram', call)
+call.telegram, call.sound = telegram, sound
+
+local SHOW = 8        -- сек на экране
+local SAME = 12       -- тот же человек с тем же текстом второй раз не считается
+local TALK = 15       -- писал сам туда же столько секунд назад: значит, разговор уже идёт
+local KEEP = 12       -- строк в списке последних
+local PER_MINUTE = 6  -- больше сообщений в Телеграм не шлём
+
+--------------------------------------------------------------------- набор имён
+
+local set, setKey
+function call.names()
+    local key = table.concat({ account.nick or '', account.id or '', cfg.words, cfg.skip, cfg.level }, '\1')
+    if key ~= setKey then
+        setKey = key
+        set = names.build { nick = account.nick, id = account.id, words = cfg.words, skip = cfg.skip, level = cfg.level }
+    end
+    return set
+end
+
+-- Проверка из меню и команды: { as, exact } или nil.
+function call.try(text)
+    local hit = call.names():find(text)
+    return hit and { as = hit.as, word = hit.word, exact = hit.exact }
+end
+
+-- «Не меня»: больше на это слово не отзываться.
+function call.exclude(item)
+    local word = U.lower(item.word)
+    cfg.skip = cfg.skip == '' and word or cfg.skip .. ', ' .. word
+    item.excluded = true
+    G.store.save()
+end
+
+---------------------------------------------------------------------- свёрнуто ли
+
+local function away() return not isGameWindowForeground() end
+
+-- Работает ли свёрнутая игра. Без анти-АФК она спит вместе со скриптами, и писать в Телеграм некому.
+-- alive: сами видели, что свёрнутая она работает, значит, не спать ей помогает что-то другое.
+local alive, since = false, nil
+function call.awake()
+    local afk = G.byId.afk
+    return alive or afk ~= nil and afk.running == true and afk.awake()
+end
+
+local sentAt = {}
+local function toTelegram(item, text)
+    if not cfg.telegram or not telegram.ready() then return end
+    local now = os.clock()
+    while sentAt[1] and now - sentAt[1] > 60 do table.remove(sentAt, 1) end
+    if #sentAt >= PER_MINUTE then return end
+    sentAt[#sentAt + 1] = now
+    item.sent = 'отправляю в Телеграм…'
+    telegram.send(text, function(ok) item.sent, item.failed = ok and 'ушло в Телеграм' or 'Телеграм не ответил', not ok end)
+end
+
+local function signature()
+    local server = account.server ~= '' and account.server or nil
+    return ('<i>%s%s</i>'):format(telegram.html(account.nick or ''), server and ', ' .. telegram.html(server) or '')
+end
+
+------------------------------------------------------------------------- оклик
+
+local talkedAt = {} -- когда сам писал: say, radio
+local recent = {}   -- кто что написал: повтор не считаем
+
+local function remember(item)
+    table.insert(call.log, 1, item)
+    call.log[KEEP + 1] = nil
+end
+
+-- more: сколько ещё раз звали, кроме этого
+local function show(item, more)
+    if not cfg.show then return end
+    local now = os.clock()
+    call.shown = { item = item, from = now, till = now + SHOW, more = more }
+end
+
+local missed      -- звали, пока игра свёрнута: окно покажем, когда вернёшься
+local late = {}   -- звали, пока игра спала: если она проснулась сама, а тебя всё ещё нет, напишем
+
+local function write(item)
+    local head, tail = ('<b>Тебя зовут, %s</b>\n<b>%s</b>: '):format(item.where, telegram.html(item.nick)), '\n' .. signature()
+    toTelegram(item, head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
+end
+
+local function alarm(item)
+    remember(item)
+    local gone = away()
+    item.slept = G.lines.slept() or nil
+    -- ты сам только что говорил там же: покажем, но без звука. Тег это уже не разговор, на него отзываемся всегда
+    item.quiet = not gone and not item.tag and not item.slept and cfg.calm and os.clock() - (talkedAt[item.kind] or -100) < TALK or nil
+    if item.slept then
+        if gone then late[#late + 1] = { item = item, at = os.clock() + 2 } end
+    elseif gone or cfg.always and not item.quiet then
+        write(item)
+    end
+    if not item.quiet then sound(cfg.volume) end
+    if gone then
+        missed = { item = item, count = (missed and missed.count or 0) + 1 }
+        if cfg.blink then G.win.flash() end
+    else
+        show(item, call.shown and os.clock() < call.shown.till and call.shown.more + 1 or 0)
+    end
+end
+
+local function heard(_, _, item)
+    if not account.online or not account.nick or not item then return end
+    local now = os.clock()
+    if item.nick == account.nick:gsub('^%[%d+%]', '') then talkedAt[item.kind] = now return end
+    if item.old or not cfg[item.kind] then return end
+
+    local hit = call.names():find(item.text)
+    if not hit and not item.direct then return end
+
+    local key = item.nick .. '\1' .. item.text
+    if recent[key] and now - recent[key] < SAME then return end
+    for known, at in pairs(recent) do if now - at > SAME then recent[known] = nil end end
+    recent[key] = now
+
+    item.time, item.at = os.date('%H:%M'), os.time()
+    if hit then
+        item.from, item.to, item.word, item.as, item.exact = hit.from, hit.to, hit.word, hit.as, hit.exact
+        item.tag = item.text:sub(hit.from - 1, hit.from - 1) == '@' or nil
+    end
+    alarm(item)
+end
+G.lines.on('call', heard)
+
+G.events.samp('call', 'onSendChat', function() talkedAt.say = os.clock() end)
+G.events.samp('call', 'onSendCommand', function(text)
+    local word = U.lower(U.utf(text)):match('^/(%S+)')
+    if word == 'r' or word == 'rb' or word == 'f' or word == 'fb' or word == 'd' or word == 'db' then talkedAt.radio = os.clock() end
+    if word == 's' or word == 'c' or word == 'w' or word == 'b' or word == 'm' then talkedAt.say = os.clock() end
+end)
+
+----------------------------------------------------------------- связь пропала
+
+account.on('call', 'leave', function()
+    call.shown, missed = nil, nil
+    if not cfg.lost or not away() then return end
+    local item = { nick = 'Связь с сервером пропала', where = '', text = 'Последнее в чате: —', time = os.date('%H:%M'), at = os.time(), kind = 'lost' }
+    local last = G.lines.recent(1)[1]
+    if last then item.text = 'Последнее в чате: ' .. last.text end
+    remember(item)
+    if cfg.blink then G.win.flash() end
+    sound(cfg.volume)
+    local head, tail = '<b>Выкинуло с сервера</b>\n', '\n' .. signature()
+    toTelegram(item, head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
+end)
+
+local page = G.load('call/page', call)
+
+return {
+    title    = 'Тебя зовут',
+    tabTitle = 'Зовут',
+    about    = 'Скажет, когда твоё имя написали в чат, рацию или СМС, даже с ошибкой',
+    draw     = page.draw,
+    telegram = telegram, -- через него же шлёт итог дня блок «Заработок»
+    usage    = 'любой текст: проверить, отзовётся ли на него',
+    anyWord  = function(text)
+        local hit = call.try(text)
+        G.chat.say(hit and ('На «%s» отзовусь: %s %s'):format(hit.word, hit.exact and 'это' or 'похоже на', hit.as) or 'На такое не отзовусь.',
+            'Тебя зовут', hit and 'ok' or nil)
+    end,
+    start    = function() if cfg.telegram then telegram.start() end end,
+    tick     = function(now)
+        telegram.tick(now)
+        if not away() then since, late = nil, {} else since = since or now end
+        if since and now - since > 5 and not G.lines.slept() then alive = true end
+        while late[1] and now >= late[1].at do write(table.remove(late, 1).item) end
+        if missed and not away() then
+            show(missed.item, missed.count - 1)
+            missed = nil
+        end
+    end,
+    interval = 0.2,
+    stop     = function() call.shown, missed, late = nil, nil, {} G.win.sound(nil) end,
+}

@@ -1,0 +1,561 @@
+-- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
+-- Обновление из меню: новая версия берётся из архива в «Загрузках» или с GitHub, проверяется, прежняя ложится в
+-- data\versions, новая ставится на её место, скрипт перезапускается. Без кнопки сам ничего не ставит.
+-- Если новая версия не запустится, прежнюю вернёт GomezTools.lua по записке data\update.txt, а если она совсем
+-- не поднимется, её запустит core\restart.lua: на время перезапуска он работает отдельным скриптом.
+local G = ...
+local U, win, zip = G.util, G.win, G.zip
+
+local cfg = G.store.section('update', { watch = true, github = true, restart = true, told = '', version = '', since = 0, asked = 0 })
+
+-- found: версия новее, чем стоит { version, news, when } и path архива либо github, если её надо скачать.
+-- same: в «Загрузках» та же версия. net: как дела с GitHub { state = 'asking' или 'loading', trouble, last, at }.
+-- step: какой шаг установки идёт, 1..4. waiting: эта версия уже на месте и ждёт перезапуска. trouble: что не так.
+local updater = { cfg = cfg, found = nil, same = nil, trouble = nil, step = nil, versions = {}, net = {} }
+
+local HOME = win.ansiToUtf8(getWorkingDirectory()) -- папка moonloader
+local DATA = win.ansiToUtf8(G.store.folder)
+local STORE = DATA .. '\\versions'
+local NOTE = G.store.folder .. '\\update.txt'
+local LOADER = 'GomezTools.lua'
+local KEEP = 3
+local EVERY = 20 -- сек, как часто смотреть в «Загрузки»
+
+-- Репозиторий проекта. Новая версия там, как только она появилась в ветке main: номер и список нового читаем из
+-- NEWS.md, а сам проект берём обычным архивом ветки.
+local REPO = 'QwertyOzzi/GomezTools'
+updater.site = 'https://github.com/' .. REPO
+local NEWS_URL = 'https://raw.githubusercontent.com/' .. REPO .. '/main/GomezTools/NEWS.md'
+local ZIP_URL = 'https://codeload.github.com/' .. REPO .. '/zip/refs/heads/main'
+local ASK, ASK_OPEN = 6 * 3600, 600 -- сек между вопросами: сам по себе и когда открыта страница
+local TYPES = { lua = true, js = true, md = true, txt = true, ps1 = true, c = true, bin = true }
+
+if cfg.version ~= G.version then
+    cfg.version, cfg.since = G.version, os.time()
+    G.store.save()
+end
+
+-------------------------------------------------------------------- номера версий
+
+-- 1.10 новее, чем 1.9: сравниваем по частям
+local function newer(a, b)
+    local x, y = {}, {}
+    for part in a:gmatch('%d+') do x[#x + 1] = tonumber(part) end
+    for part in b:gmatch('%d+') do y[#y + 1] = tonumber(part) end
+    for i = 1, math.max(#x, #y) do
+        if (x[i] or 0) ~= (y[i] or 0) then return (x[i] or 0) > (y[i] or 0) end
+    end
+    return false
+end
+updater.newer = newer
+
+local function versionOf(loader) return loader:match("script_version%s*%(?%s*['\"]([%d%.]+)['\"]") end
+
+-- Что нового: строки «- ...» под заголовками «# версия», которые новее since.
+local function newsAfter(text, since)
+    local list, version = {}, nil
+    for _, line in ipairs(U.lines(text or '')) do
+        version = line:match('^#%s*([%d%.]+)') or version
+        local item = line:match('^%-%s+(.+)$')
+        if item and version and newer(version, since) then list[#list + 1] = item end
+    end
+    return list
+end
+
+---------------------------------------------------------------------- архив
+
+-- В архиве с GitHub всё лежит в одной папке GomezTools-main, а рядом с проектом описание и лицензия. Ответ: имя
+-- этой папки или пусто, если архив обычный.
+local function rootOf(list)
+    for _, item in ipairs(list) do
+        local root = item.name:match('^([%w_%-%.]+/)GomezTools/files%.txt$')
+        if root and root ~= 'GomezTools/' then return root end
+    end
+    return ''
+end
+
+-- Открыть архив и убедиться, что внутри только проект. Ответ { version, files, data, news } или nil и причина.
+local function open(path, data)
+    data = data or win.readFile(path)
+    if not data then return nil, 'не открывается' end
+    local list, why = zip.list(data)
+    if not list then return nil, why end
+    local pack, total, root = { files = {}, data = data }, 0, rootOf(list)
+    for _, item in ipairs(list) do
+        local aside = false
+        if root ~= '' then
+            if item.name:sub(1, #root) ~= root then return nil, 'внутри есть лишнее: ' .. item.name end
+            item.name = item.name:sub(#root + 1)
+            aside = item.name ~= LOADER and item.name:sub(1, 11) ~= 'GomezTools/' -- описание для GitHub, в игру его не ставим
+        end
+        if item.name:sub(-1) ~= '/' and not aside then
+            local known = item.name == LOADER or item.name:find('^GomezTools/[%w_%-%./]+$') and not item.name:find('^GomezTools/data/')
+            if not known or item.name:find('..', 1, true) or not TYPES[item.name:match('%.(%w+)$') or ''] then
+                return nil, 'внутри есть лишнее: ' .. item.name
+            end
+            total = total + item.size
+            if #pack.files >= 400 or total > 33554432 then return nil, 'он слишком большой' end
+            pack.files[#pack.files + 1] = item
+            if item.name == LOADER then pack.loader = item end
+            if item.name == 'GomezTools/NEWS.md' then pack.newsItem = item end
+        end
+    end
+    if not pack.loader then return nil, 'в нём нет GomezTools.lua' end
+    local loader, reason = zip.read(data, pack.loader)
+    if not loader then return nil, reason end
+    pack.version = versionOf(loader)
+    if not pack.version then return nil, 'не видно номера версии' end
+    pack.news = newsAfter(pack.newsItem and zip.read(data, pack.newsItem), G.version)
+    return pack
+end
+
+-- Проверка без запуска: каждый файл Lua читается без ошибок.
+local function compiles(name, text)
+    if not name:find('%.lua$') then return true end
+    local chunk, why = loadstring((text:gsub('^\239\187\191', '')), '@' .. name)
+    return chunk ~= nil, ('в %s ошибка: %s'):format(name, tostring(why))
+end
+
+-- Все файлы архива: { имя -> содержимое } и список имён или nil и причина. По файлу за кадр.
+local function unpackAll(pack)
+    local names, texts = {}, {}
+    for _, item in ipairs(pack.files) do
+        local text, why = zip.read(pack.data, item)
+        if not text then return nil, why end
+        local good, reason = compiles(item.name, text)
+        if not good then return nil, reason end
+        names[#names + 1], texts[item.name] = item.name, text
+        wait(0)
+    end
+    return names, texts
+end
+
+------------------------------------------------------------------- «Загрузки»
+
+local MONTHS = { 'января', 'февраля', 'марта', 'апреля', 'мая', 'июня', 'июля', 'августа', 'сентября', 'октября', 'ноября', 'декабря' }
+local function dayOf(time)
+    local day, today = os.date('*t', time), os.date('*t')
+    if day.year == today.year and day.yday == today.yday then return 'сегодня' end
+    return ('%d %s'):format(day.day, MONTHS[day.month])
+end
+
+local known = {} -- уже разобранные архивы: путь -> { time, size, version, ... }
+
+-- Прежде чем предлагать архив, распаковываем его целиком и сверяем суммы. whole: всё цело.
+local checking
+local function verify(entry)
+    if entry.whole or checking then return end
+    checking = entry
+    G.events.thread(nil, function()
+        local pack, why = open(entry.path)
+        local names, reason
+        if pack then names, reason = unpackAll(pack) end
+        checking = nil
+        if names then entry.whole = true else entry.version, entry.why = nil, why or reason end
+        updater.look()
+    end)
+end
+
+function updater.look()
+    local folder = win.downloads()
+    local best, same, trouble
+    for _, place in ipairs { folder, folder .. '\\Telegram Desktop' } do
+        local list = win.scan(place, 'GomezTools*.zip')
+        local item = list and list()
+        while item do
+            local path = place .. '\\' .. item.name
+            local entry = known[path]
+            if not item.folder and (not entry or entry.time ~= item.time or entry.size ~= item.size) then
+                local pack, why = open(path)
+                entry = { path = path, name = item.name, time = item.time, size = item.size, why = why }
+                if pack then entry.version, entry.news, entry.at = pack.version, pack.news, win.unixTime(item.time) end
+                known[path] = entry
+            end
+            if entry and entry.version then
+                if newer(entry.version, G.version) then
+                    if not best or newer(entry.version, best.version) or entry.version == best.version and entry.time > best.time then best = entry end
+                elseif entry.version == G.version and (not same or entry.time > same.time) then same = entry end
+            elseif entry and (not trouble or entry.time > trouble.time) then trouble = entry end
+            item = list()
+        end
+    end
+    if best then best.when = 'Архив от ' .. dayOf(best.at) if dayOf(best.at) == 'сегодня' then best.when = 'Архив сегодняшний' end end
+    local remote = updater.remote
+    if remote and not newer(remote.version, G.version) then remote, updater.remote = nil, nil end
+    if remote and (not best or newer(remote.version, best.version)) then best = remote end
+    updater.found, updater.same = best, same
+    if best and best.path then verify(best) end
+    updater.trouble = not best and trouble and ('%s: %s'):format(trouble.name, trouble.why) or nil
+end
+
+-------------------------------------------------------------------------- GitHub
+
+-- Спросить, какая версия на GitHub. Наружу уходит обычный запрос страницы, о тебе в нём ничего нет.
+function updater.ask()
+    local net = updater.net
+    if net.state or updater.step then return end
+    net.state, net.trouble = 'asking', nil
+    cfg.asked = os.time()
+    G.store.save()
+    G.web.get(nil, ('%s?t=%d'):format(NEWS_URL, os.time()), function(body) -- ?t=: иначе Windows отдаст прошлый ответ
+        net.state, net.at = nil, os.time()
+        local version = body and body:gsub('^\239\187\191', ''):match('^#%s*(%d+%.[%d%.]*%d)%s*[\r\n]')
+        if not version then
+            net.trouble = body and 'На GitHub пока нет версий' or 'GitHub не ответил, проверь интернет'
+            return
+        end
+        net.last = version
+        updater.remote = newer(version, G.version) and { version = version, news = newsAfter(body, G.version), github = true, whole = true } or nil
+        updater.look()
+    end, 20)
+end
+
+-- Скачать архив ветки. Зовём из потока установки: ждёт, пока докачается.
+local function download()
+    local net, body, over = updater.net, nil, false
+    net.state = 'loading'
+    G.web.get(nil, ('%s?t=%d'):format(ZIP_URL, os.time()), function(data) body, over = data, true end, 180, true)
+    while not over do wait(50) end
+    net.state = nil
+    return body
+end
+
+------------------------------------------------------------------ прошлые версии
+
+-- Какие файлы относятся к проекту. Список приходит вместе с ним, всё остальное в папке твоё.
+local function projectFiles(root)
+    local text = win.readFile(root .. '\\GomezTools\\files.txt')
+    local list = {}
+    for _, name in ipairs(U.lines(text or '')) do
+        if name == LOADER or name:find('^GomezTools/') and not name:find('^GomezTools/data/') and not name:find('..', 1, true) then list[#list + 1] = name end
+    end
+    return list
+end
+
+local function inside(root, name) return root .. '\\' .. name:gsub('/', '\\') end
+
+-- Только что записанный файл первым делом открывает антивирус, и Windows пару мгновений не даёт его трогать.
+-- Поэтому после отказа ждём и пробуем снова, всего до трёх секунд.
+local function patient(fn, ...)
+    for _ = 1, 30 do
+        if fn(...) then return true end
+        wait(100)
+    end
+    return fn(...)
+end
+
+-- Всё, что лежит в data\versions: { path, name, info }. У недописанной копии info нет.
+local function copies()
+    local list, scan = {}, win.scan(STORE)
+    local item = scan and scan()
+    while item do
+        if item.folder and item.name:find('^%d') then
+            local info = U.json.decode(win.readFile(('%s\\%s\\info.json'):format(STORE, item.name)) or '')
+            list[#list + 1] = { path = STORE .. '\\' .. item.name, name = item.name, info = type(info) == 'table' and info.version and info or nil }
+        end
+        item = scan()
+    end
+    return list
+end
+
+function updater.refresh()
+    local list = {}
+    for _, copy in ipairs(copies()) do
+        local info = copy.info
+        if info and info.version ~= G.version then
+            info.path, info.name = copy.path, copy.name
+            local from, till = dayOf(info.from or 0), dayOf(info.till or 0)
+            info.text = from == till and 'Стояла ' .. till or ('Стояла с %s по %s'):format(from, till)
+            if (info.from or 0) == 0 then info.text = 'Стояла до ' .. till end
+            list[#list + 1] = info
+        end
+    end
+    table.sort(list, function(a, b) return (a.till or 0) > (b.till or 0) end)
+    updater.versions = list
+end
+
+-- Копия того, что стоит сейчас. Ответ: папка копии или nil и причина. Прежняя копия этой же версии остаётся,
+-- пока новая не готова, поэтому у папки бывает номер: 1.10-2.
+local function backup()
+    local names = projectFiles(HOME)
+    if #names == 0 then return nil, 'В проекте нет списка файлов files.txt' end
+    local folder, count = STORE .. '\\' .. G.version, 1
+    while win.kind(folder) do count = count + 1 folder = ('%s\\%s-%d'):format(STORE, G.version, count) end
+    local function save(name, text)
+        local target = inside(folder, name)
+        return patient(win.makeFolders, target:match('^(.+)\\')) and patient(win.putFile, target, text)
+    end
+    local copied, trouble = {}, nil
+    for _, name in ipairs(names) do
+        local source, text = inside(HOME, name), nil
+        if win.kind(source) == 'file' then
+            if not patient(function() text = win.readFile(source) return text end) then trouble = 'Не читается ' .. name break end
+            if not save(name, text) then trouble = ('Не записалась копия %s: %s'):format(name, win.why()) break end
+            copied[#copied + 1] = name
+            wait(0)
+        end
+    end
+    -- info.json последним: пока его нет, копия не считается
+    if not trouble and not (save('files.txt', table.concat(copied, '\n'))
+        and save('info.json', U.json.encode({ version = G.version, from = cfg.since, till = os.time() }, true))) then
+        trouble = 'Не записалась копия: ' .. win.why()
+    end
+    if trouble then
+        win.removeTree(folder)
+        return nil, trouble .. '. Ничего не менял, попробуй ещё раз'
+    end
+    for _, copy in ipairs(copies()) do -- недописанные и прежние копии этой же версии больше не нужны
+        if copy.path ~= folder and (not copy.info or copy.info.version == G.version) then win.removeTree(copy.path) end
+    end
+    updater.refresh()
+    for i = KEEP, #updater.versions do win.removeTree(updater.versions[i].path) end -- вместе с новой копией останется KEEP
+    updater.refresh()
+    return folder
+end
+
+--------------------------------------------------------------------- установка
+
+local function put(name, text, time)
+    local target = inside(HOME, name)
+    if win.readFile(target) == text then return true end
+    return win.makeFolders(target:match('^(.+)\\')) and win.writeFile(target, text, time)
+end
+
+-- Записка для GomezTools.lua. placing: файлы как раз меняются, trying: всё на месте, новая версия на пробе.
+-- game: в каком запуске игры это было, restart: собирались ли перезапуститься сразу.
+local function leave(state, version, folder)
+    return U.fs.write(NOTE, ('state=%s\nversion=%s\nfrom=%s\nback=%s\nproblems=%d\ntries=0\ngame=%d\nrestart=%s\n')
+        :format(state, version, G.version, win.utf8ToAnsi(folder), #G.problems, win.processId(), cfg.restart and 'yes' or 'no'))
+end
+
+-- Присмотр за перезапуском. Сами мы его уже не увидим, поэтому запускаем рядом отдельный скрипт. Он ждёт, пока
+-- исчезнет записка, и сам стирает свой файл.
+local helper = win.readFile(HOME .. '\\GomezTools\\core\\restart.lua')
+local function watchOver()
+    local path = G.store.folder .. '\\restart.lua'
+    local ok, why = pcall(function()
+        if not helper or not patient(U.fs.write, path, helper) then error('файл не записался', 0) end
+        script.load(path)
+    end)
+    if not ok then U.log('обновление: присмотр не запустился: ' .. tostring(why)) end
+end
+
+-- names: файлы новой версии, read(name): их содержимое. Загрузчик ставим последним: пока его не
+-- подменили, при сбое запустится старая версия.
+local function place(names, read, version, folder)
+    local fresh, old = {}, projectFiles(HOME)
+    for _, name in ipairs(names) do fresh[name] = true end
+    if not patient(leave, 'placing', version, folder) then return nil, 'Папка data закрыта для записи' end
+    for _, name in ipairs(names) do
+        if name ~= LOADER then
+            if not patient(put, name, read(name)) then return nil, ('Не записался %s: %s'):format(name, win.why()) end
+            wait(0)
+        end
+    end
+    -- у новой версии этих файлов больше нет, а в копии они есть
+    for _, name in ipairs(old) do
+        if not fresh[name] then
+            win.deleteFile(inside(HOME, name))
+            win.dropFolder(inside(HOME, name):match('^(.+)\\')) -- последний файл ушёл: пустую папку убираем
+        end
+    end
+    if not patient(leave, 'trying', version, folder) then return nil, 'Папка data закрыта для записи' end
+    if cfg.restart then watchOver() end
+    -- Время изменения у него оставляем прежним. За ним следит ML-AutoReboot: заметит новое и выгрузит нас сам,
+    -- посреди последнего шага. Так и пропал тулс при обновлении с 1.10 на 1.10.1.
+    if not patient(put, LOADER, read(LOADER), win.modified(inside(HOME, LOADER))) then
+        return nil, 'Не записался GomezTools.lua: ' .. win.why()
+    end
+    return true
+end
+
+-- Вернуть всё из копии, пока ничего не перезапустилось. Не вышло: записка placing скажет загрузчику
+-- закончить это при следующем запуске игры.
+local function undo(version, folder)
+    local whole = true
+    for _, name in ipairs(projectFiles(folder)) do
+        local text = win.readFile(inside(folder, name))
+        if not text or not patient(put, name, text, name == LOADER and win.modified(inside(HOME, LOADER)) or nil) then whole = false end
+    end
+    if whole then os.remove(NOTE) else patient(leave, 'placing', version, folder) end
+    return whole
+end
+
+-- Последний шаг. Сначала всё останавливаем сами: меню закрыто, запросы в интернет закончились, в чате и в
+-- видеопамяти ничего нашего нет. MoonLoader остаётся выгрузить пустой скрипт.
+local function restart()
+    local quiet = 0
+    G.menu.hide()
+    G.web.close()
+    for _ = 1, 100 do -- ждём не дольше пяти секунд, и чтобы GomezTools.lua уже давали читать
+        quiet = G.menu.seen() == 0 and G.web.active == 0 and win.readFile(inside(HOME, LOADER)) and quiet + 1 or 0
+        if quiet >= 6 then break end
+        wait(50)
+    end
+    U.log('обновление: перезапускаюсь')
+    G.events.shutdown(false)
+    wait(100)
+    thisScript():reload()
+    wait(2000)
+    U.log('обновление: MoonLoader не перезапустил, выгружаюсь сам') -- поднимет нас core\restart.lua
+    thisScript():unload()
+end
+
+-- version: что ставим. collect(): список имён, { имя -> содержимое } и, если версия оказалась другой, её номер. Или nil и причина.
+local function run(version, collect)
+    if updater.step or updater.waiting then return end
+    updater.step, updater.failed, updater.target = 1, nil, version
+    G.events.thread(nil, function()
+        local ok, why = pcall(function()
+            local names, texts, actual = collect()
+            if not names then error(texts, 0) end
+            if actual then version, updater.target = actual, actual end
+            U.log(('обновление: ставлю %s вместо %s, файлов %d'):format(version, G.version, #names))
+            wait(300) -- шаги должно быть видно
+            updater.step = 2
+            local folder, reason = backup()
+            if not folder then error(reason, 0) end
+            wait(300)
+            updater.step = 3
+            local done, trouble = place(names, function(name) return texts[name] end, version, folder)
+            if not done then
+                error(trouble .. (undo(version, folder) and '. Старая версия на месте' or '. Старую верну при следующем запуске игры'), 0)
+            end
+            U.log('обновление: файлы на месте')
+            wait(300)
+        end)
+        if not ok then
+            updater.step, updater.failed = nil, tostring(why)
+            U.log('обновление: ' .. tostring(why))
+        elseif cfg.restart then
+            updater.step = 4
+            wait(400)
+            restart()
+        else
+            updater.step, updater.waiting = nil, version
+        end
+    end)
+end
+
+-- Кнопка «Перезапустить сейчас», когда новая версия уже на месте и ждёт.
+function updater.restart()
+    if updater.step or not updater.waiting then return end
+    updater.step = 4
+    G.events.thread(nil, function()
+        watchOver()
+        wait(400)
+        restart()
+    end)
+end
+
+-- Кнопка «Обновить». again: поставить заново ту же версию.
+function updater.install(again)
+    local entry = again and updater.same or updater.found
+    if not entry then return end
+    updater.from = entry.github and 'github' or 'folder'
+    run(entry.version, function()
+        local data
+        if entry.github then
+            data = download()
+            if not data then return nil, 'GitHub не отдал архив. Проверь интернет и попробуй ещё раз' end
+        end
+        local pack, why = open(entry.path, data)
+        if not pack then return nil, 'Архив не подошёл: ' .. why end
+        if pack.version ~= entry.version then
+            -- пока читали новости, на GitHub могла выйти версия ещё новее: она и нужна
+            if not entry.github then return nil, 'Архив успели подменить, посмотри на него ещё раз' end
+            if not newer(pack.version, G.version) then return nil, ('На GitHub сейчас версия %s, она не новее твоей'):format(pack.version) end
+        end
+        local names, texts = unpackAll(pack)
+        return names, texts, pack.version
+    end)
+end
+
+-- Кнопка «Вернуть».
+function updater.back(info)
+    updater.from = 'folder'
+    run(info.version, function()
+        local names, texts = {}, {}
+        for _, name in ipairs(projectFiles(info.path)) do
+            local text = win.readFile(inside(info.path, name))
+            if text then names[#names + 1], texts[name] = name, text end
+        end
+        if not texts[LOADER] then return nil, 'В копии нет GomezTools.lua' end
+        return names, texts
+    end)
+end
+
+---------------------------------------------------------------------- после запуска
+
+-- Записка от прошлого запуска: обновились, вернулись назад или ничего не было. Убираем её через пять секунд:
+-- проработала столько, значит, запустилась.
+local note = U.fs.read(NOTE)
+local started
+if note then
+    local function field(name) return note:match(name .. '=([^\r\n]+)') end
+    local version, state = field 'version' or '?', field 'state'
+    if state == 'returned' then
+        local why = field 'why' or 'неизвестна'
+        started = { text = ('Версия %s не запустилась, вернул %s. Причина: %s'):format(version, G.version, why:match('[^\\/]+%.lua:%d+: .*$') or why), look = 'err' }
+    elseif version == G.version then
+        local from = field 'from' or '?'
+        started = { look = 'ok', text = (newer(G.version, from) and 'Обновился до ' or G.version == from and 'Поставлен заново, версия ' or 'Вернулся к версии ') .. G.version }
+        -- собирались перезапуститься прямо в игре, а запустились только вместе с новой: больше так не рискуем
+        if field 'restart' == 'yes' and field 'game' ~= tostring(win.processId()) then
+            cfg.restart = false
+            G.store.save()
+            started.text = started.text .. '. Прямо в игре перезапуститься не вышло, поэтому дальше новая версия будет включаться после перезахода'
+        else
+            started.text = started.text .. '. Что нового: /gomez, «Общее», «О проекте».'
+        end
+        U.log('обновление: запустилась ' .. G.version)
+    else
+        os.remove(NOTE) -- файлы заменили руками
+    end
+end
+
+local nextLook = 0
+local function tell(found) -- один раз про каждую версию
+    if not found or not found.whole or cfg.told == found.version or not G.account.spawned or G.hello.pending then return end
+    if not found.github and not cfg.watch then return end
+    cfg.told = found.version
+    G.store.save()
+    G.toast.show((found.github and 'GomezTools %s вышла на GitHub, можно обновить' or 'GomezTools %s уже в Загрузках, можно обновить'):format(found.version), nil, 7)
+end
+
+G.events.tick(function(now)
+    if started then
+        started.at = started.at or now
+        if now - started.at > 5 then
+            os.remove(NOTE)
+            G.hello.later(started.text, nil, started.look)
+            started = nil
+        end
+    end
+    if updater.step or updater.waiting or now < nextLook or isPauseMenuActive() then return end
+    nextLook = now + EVERY
+    if cfg.github and G.account.spawned and not G.hello.pending and math.abs(os.time() - cfg.asked) > ASK then updater.ask() end
+    if cfg.watch then updater.look() end
+    tell(updater.found)
+end)
+
+-- Страница «Обновление» открыта: на GitHub заглядываем чаще.
+function updater.opened()
+    if cfg.github and math.abs(os.time() - (updater.net.at or 0)) > ASK_OPEN and math.abs(os.time() - cfg.asked) > 60 then updater.ask() end
+end
+
+-- Что нового в той версии, что стоит: для страницы «О проекте».
+function updater.current()
+    if not updater.mine then
+        updater.mine = {}
+        local version
+        for _, line in ipairs(U.lines(U.fs.read(G.root .. '\\NEWS.md') or '')) do
+            version = line:match('^#%s*([%d%.]+)') or version
+            local item = line:match('^%-%s+(.+)$')
+            if item and version == G.version then table.insert(updater.mine, item) end
+        end
+    end
+    return updater.mine
+end
+
+return updater
