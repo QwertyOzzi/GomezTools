@@ -6,7 +6,7 @@ local G = ...
 local U = G.util
 local ffi = require 'ffi'
 
-local draw = { why = nil }
+local draw = { ready = false } -- ready: картинки и шейдеры уже у видеокарты
 local FILE = G.root .. '\\hud\\cosmo.bin'
 
 -- Номера функций в таблицах Direct3D 9. Меняться они не могут, на них держатся все программы.
@@ -21,6 +21,7 @@ local DEVICE = {
     getDepth     = { 40,  kind ', void **' },
     begin        = { 41,  kind '' },
     finish       = { 42,  kind '' },
+    setView      = { 47,  kind ', const void *' },
     render       = { 57,  kind ', int, unsigned long' },
     block        = { 59,  kind ', int, void **' },
     setTexture   = { 65,  kind ', unsigned long, void *' },
@@ -59,8 +60,11 @@ local MANAGED, DEFAULT, DYNAMIC = 1, 0, 0x200
 -- Порядок как в шейдерах: register(s0), s1 и дальше. Повторяется только туманность.
 local ORDER = { 'nebula', 'galaxy', 'dash', 'light', 'mask', 'rocks', 'ship', 'fire', 'text' }
 local set -- всё, что лежит на видеокарте: { device, textures, shaders, layout, fragile }
+local left -- что ещё загрузить: шаги по порядку, по одному на кадр
 
 function draw.free()
+    if left then left.close() end
+    left, draw.ready = nil, false
     if not set then return end
     for _, object in pairs(set.textures) do release(object) end
     for _, object in pairs(set.shaders) do release(object) end
@@ -92,35 +96,87 @@ local function picture(device, about, bytes)
     return object
 end
 
-local function load(device)
-    local data = U.fs.read(FILE)
-    local head = data and data:match('^[^\n]+')
-    local info = head and U.json.decode(head)
-    if type(info) ~= 'table' or not info.tex then return nil, 'file' end
-    draw.glyphs, draw.nozzles = info.glyphs, info.nozzles
-    local bytes = ffi.cast('const char *', data) + #head + 1
+-- Файл на 11 МБ и девять картинок за один кадр дёрнули бы игру, поэтому загрузка разложена на шаги: кусок файла, шейдер,
+-- картинка. Под конец каждый шейдер один раз рисует пустоту: видеокарта собирает его, когда он нужен впервые, и лучше сейчас,
+-- чем на ходу. Шаг отвечает true, 'again' (ещё не всё, зови снова) или nil и причину.
+local PIECE = 1048576
+local warm -- ниже, рядом с рисованием
+
+local function plan(device)
+    local read = G.win.pieces(FILE, PIECE)
+    if not read then return nil, 'file' end
     set = { device = device, textures = {}, shaders = {} }
-    for name, place in pairs(info.shaders) do
-        local code = ffi.new('uint32_t[?]', place[2] / 4) -- код должен лежать ровно, по четыре байта
-        ffi.copy(code, bytes + place[1], place[2])
-        local shader = taken(method(device, name == 'VS' and DEVICE.vertex or DEVICE.pixel)(device, code, box))
-        if not shader then draw.free() return nil, 'shader' end
-        set.shaders[name] = shader
+    left = { at = 1 }
+    local function later(step) left[#left + 1] = step end
+    local info, bytes, size, have
+
+    local function whole() -- файл прочитан: остальные шаги уже по списку из него
+        for name, place in pairs(info.shaders) do
+            later(function()
+                local code = ffi.new('uint32_t[?]', place[2] / 4) -- код должен лежать ровно, по четыре байта
+                ffi.copy(code, bytes + place[1], place[2])
+                local shader = taken(method(device, name == 'VS' and DEVICE.vertex or DEVICE.pixel)(device, code, box))
+                if not shader then return nil, 'shader' end
+                set.shaders[name] = shader
+                return true
+            end)
+        end
+        later(function() -- шесть четвёрок чисел: место и пять TEXCOORD
+            local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[7]')
+            for i = 0, 5 do parts[i] = { 0, i * 16, 3, 0, i == 0 and 0 or 5, math.max(0, i - 1) } end
+            parts[6] = { 255, 0, 17, 0, 0, 0 }
+            set.layout = taken(method(device, DEVICE.layout)(device, parts, box))
+            if not set.layout then return nil, 'shader' end
+            return true
+        end)
+        for name, about in pairs(info.tex) do
+            later(function()
+                set.textures[name] = picture(device, about, bytes)
+                if not set.textures[name] then return nil, 'memory' end
+                return true
+            end)
+        end
+        for name in pairs(info.shaders) do
+            if name ~= 'VS' then later(function() return warm(device, name) end) end
+        end
+        draw.glyphs, draw.nozzles = info.glyphs, info.nozzles
     end
-    -- шесть четвёрок чисел: место и пять TEXCOORD
-    local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[7]')
-    for i = 0, 5 do parts[i] = { 0, i * 16, 3, 0, i == 0 and 0 or 5, math.max(0, i - 1) } end
-    parts[6] = { 255, 0, 17, 0, 0, 0 }
-    set.layout = taken(method(device, DEVICE.layout)(device, parts, box))
-    if not set.layout then draw.free() return nil, 'shader' end
-    for name, about in pairs(info.tex) do
-        local object = picture(device, about, bytes)
-        if not object then draw.free() return nil, 'memory' end
-        set.textures[name] = object
-    end
+
+    later(function()
+        local buffer, count = read()
+        if not buffer then return nil, 'file' end
+        local from = 0
+        if not info then -- в первом куске первая строка: что где лежит
+            local head = ffi.string(buffer, math.min(count, 65536)):match('^([^\n]+)\n')
+            info = head and U.json.decode(head)
+            if type(info) ~= 'table' or not info.tex or not info.shaders then return nil, 'file' end
+            from, size, have = #head + 1, 0, 0
+            for _, place in pairs(info.shaders) do size = math.max(size, place[1] + place[2]) end
+            for _, about in pairs(info.tex) do for _, level in ipairs(about.levels) do size = math.max(size, level[1] + level[2]) end end
+            bytes = ffi.new('char[?]', size)
+        end
+        local take = math.min(count - from, size - have)
+        ffi.copy(bytes + have, buffer + from, take)
+        have = have + take
+        if have < size then return count == PIECE and 'again' or nil, 'file' end -- файл короче, чем обещает
+        left.close()
+        whole()
+        return true
+    end)
+    function left.close() while read() do end end -- файл закрывается, когда дочитан
     return true
 end
-jit.off(load, true)
+
+local function advance(device) -- один шаг
+    if not left then return plan(device) end
+    local ok, why = left[left.at]()
+    if not ok then return nil, why end
+    if ok ~= 'again' then left.at = left.at + 1 end
+    if left.at > #left then left, draw.ready = nil, true end
+    return true
+end
+jit.off(advance, true)
+jit.off(plan, true)
 jit.off(picture, true)
 
 -------------------------------------------------------------------- вершины
@@ -207,7 +263,20 @@ local STATES = { { 7, 0 }, { 8, 3 }, { 9, 2 }, { 14, 0 }, { 15, 0 }, { 19, 2 }, 
 local WRAP, CLAMP, LINEAR = 1, 3, 2
 local about = ffi.new('struct { unsigned int format, type, usage, pool, samples, quality, width, height; }')
 local numbers = ffi.new('float[4]')
+local view = ffi.new('struct { uint32_t x, y, width, height; float near, far; }', { 0, 0, 0, 0, 0, 1 })
 local now -- кадр, который рисуется: { device, call, block, target, depth, screen, began }
+
+-- Чужой перехватчик может подменить функцию устройства на ходу, поэтому её адрес сверяем каждый кадр.
+local addresses = ffi.typeof('uintptr_t **')
+local calls, places = {}, {}
+local function methods(device)
+    local list = ffi.cast(addresses, device)[0]
+    for name, item in pairs(DEVICE) do
+        local at = tonumber(list[item[1]])
+        if places[name] ~= at then places[name], calls[name] = at, method(device, item) end
+    end
+    return calls
+end
 
 function draw.const(register, a, b, c, d)
     numbers[0], numbers[1], numbers[2], numbers[3] = a, b, c, d
@@ -236,8 +305,7 @@ local function finish()
 end
 
 local function start(device)
-    local call = {}
-    for name, item in pairs(DEVICE) do call[name] = method(device, item) end
+    local call = methods(device)
     now = { device = device, call = call }
     now.screen = taken(call.backBuffer(device, 0, 0, 0, box))
     if not now.screen or method(now.screen, ABOUT)(now.screen, about) < 0 or about.width == 0 then return end
@@ -251,6 +319,8 @@ local function start(device)
         if call.setTarget(device, 0, now.screen) < 0 then return end
     end
     now.began = call.begin(device) >= 0 -- отказ значит, что сцена уже открыта
+    view.width, view.height = about.width, about.height
+    call.setView(device, view) -- игра могла оставить окно рисования меньше экрана
     for _, item in ipairs(STATES) do call.render(device, item[1], item[2]) end
     call.setLayout(device, set.layout)
     call.setVertex(device, set.shaders.VS)
@@ -270,14 +340,34 @@ local function start(device)
     return w, h
 end
 
--- Один кадр: scene(w, h) рисует. Ответ: true или nil и причина. 'later': сейчас нельзя, надо попробовать в другой раз.
+-- Первый раз каждым шейдером: крошечный квадрат, которого не видно.
+local waits = 0
+function warm(device, name)
+    local w, h = start(device)
+    if w then
+        draw.const(0, w, h, 0, 0)
+        for register = 1, 10 do draw.const(register, register == 10 and 1 or 0, 0, 0, 0) end
+        draw.sheet(0, 0, 2, 2)
+        draw.flush(name)
+    end
+    local fine = finish()
+    if w then waits = 0 return fine or nil, 'refused' end
+    waits = waits + 1
+    if waits < 300 then return 'again' end
+    waits = 0
+    return nil, 'later'
+end
+
+-- Один кадр: scene(w, h) рисует. Ответ: true или nil и причина. 'lost': игра свёрнута или меняет экран, это не отказ,
+-- 'loading': ещё грузим, по шагу за кадр, 'later': сейчас нельзя, надо попробовать в другой раз.
 function draw.frame(scene)
     local device = ffi.cast('void *', getD3DDevicePtr())
-    if device == nil or method(device, DEVICE.state)(device) ~= 0 then return nil, 'later' end
+    if device == nil or method(device, DEVICE.state)(device) ~= 0 then return nil, 'lost' end
     if set and set.device ~= device then draw.free() end
-    if not set then
-        local ok, why = load(device)
-        if not ok then return nil, why end
+    if not draw.ready then
+        local ok, why = advance(device)
+        if not ok then draw.free() end
+        return nil, ok and 'loading' or why
     end
     local w, h = start(device)
     local ok, why = w ~= nil, 'later'
@@ -287,6 +377,6 @@ function draw.frame(scene)
     return true
 end
 -- Вызовов немного, а чужие перехватчики внутри них могут звать Lua: такой код компилировать нельзя.
-for _, fn in ipairs { method, release, taken, draw.const, draw.flush, finish, start, draw.frame, draw.free } do jit.off(fn, true) end
+for _, fn in ipairs { method, methods, release, taken, draw.const, draw.flush, finish, start, warm, draw.frame, draw.free } do jit.off(fn, true) end
 
 return draw

@@ -116,11 +116,13 @@ local function compiles(name, text)
     return chunk ~= nil, ('в %s ошибка: %s'):format(name, tostring(why))
 end
 
--- Все файлы архива: { имя -> содержимое } и список имён или nil и причина. По файлу за кадр.
+local function rest() wait(0) end
+
+-- Все файлы архива: { имя -> содержимое } и список имён или nil и причина. По файлу за кадр, а большой ещё и по частям.
 local function unpackAll(pack)
     local names, texts = {}, {}
     for _, item in ipairs(pack.files) do
-        local text, why = zip.read(pack.data, item)
+        local text, why = zip.read(pack.data, item, rest)
         if not text then return nil, why end
         local good, reason = compiles(item.name, text)
         if not good then return nil, reason end

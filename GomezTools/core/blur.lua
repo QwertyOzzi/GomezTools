@@ -105,7 +105,9 @@ function blur.clear(seconds) clearTill = max(clearTill, os.clock() + (seconds or
 
 -- Рисуется раньше всего остального, поэтому снег, остров и само меню остаются резкими.
 local misses = 0
+local shot -- сколько раз делили этот кадр: фон в нём уже размыт
 local function draw()
+    shot = nil
     ui.tick()
     local halves = HALVES[theme.config.blur]
     if not halves or misses >= 3 then blur.free() return end
@@ -120,15 +122,22 @@ local function draw()
         if misses == 3 then U.log('размытие фона: ' .. why) end
         return
     end
-    misses, blur.why = 0, nil
+    misses, blur.why, shot = 0, nil, halves
     local x, y = 0.5 / step.w, 0.5 / step.h -- край на полточки внутрь, чтобы не подмешать противоположный
     raw.GetBackgroundDrawList():AddImage(ffi.cast('void *', step.texture), Vec2(0, 0), size, Vec2(x, y), Vec2(1 - x, 1 - y), theme.u32(SHADE, part))
 end
 
+-- Спидометр «Космос» рисует прямо в кадр игры, уже после нашего снимка, и размытый фон закрыл бы его. Поэтому он просит
+-- снять кадр ещё раз: текстура та же, и на экран попадёт то, что в ней окажется к концу кадра.
+function blur.again() if shot then capture(shot) end end
+
 local sub
 sub = raw.OnFrame(function()
     local wanted = theme.config.blur ~= 'off' and G.menu ~= nil and G.menu.seen() > 0
-    if not wanted then blur.free() misses = 0 end
+    if not wanted then
+        blur.free()
+        misses, shot = 0, nil
+    end
     return wanted and not isPauseMenuActive() and isSampAvailable()
 end, ui.before, function() G.events.guard(nil, 'размытие фона', draw) end)
 sub.HideCursor = true

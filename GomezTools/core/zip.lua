@@ -25,6 +25,9 @@ end
 
 --------------------------------------------------------------------- распаковка
 
+-- Большой файл распаковывается заметно дольше кадра. Кому это важно, даёт rest: чем передохнуть (wait). Зовём его раз в столько байт.
+local REST = 262144
+
 -- Коды Хаффмана в виде «сколько кодов каждой длины» и «символы по порядку».
 local function codes(lengths, from, count)
     local amount, first, symbols = ffi.new('uint16_t[16]'), ffi.new('uint16_t[16]'), ffi.new('uint16_t[?]', math.max(count, 1))
@@ -93,6 +96,10 @@ end
 local function block(s, letters, far)
     local out, size = s.out, s.size
     while true do
+        if s.done >= s.pause then
+            s.pause = s.done + REST
+            s.rest()
+        end
         local value = symbol(s, letters)
         if value < 256 then
             if s.done >= size then error('архив повреждён', 0) end
@@ -140,8 +147,8 @@ local function dynamic(s)
     block(s, codes(lengths, 0, letters), codes(lengths, letters, far))
 end
 
-local function inflate(source, at, packed, size)
-    local s = { source = source, at = at, stop = at + packed, bits = 0, have = 0, out = ffi.new('uint8_t[?]', math.max(size, 1)), done = 0, size = size }
+local function inflate(source, at, packed, size, rest)
+    local s = { rest = rest, pause = rest and REST or math.huge, source = source, at = at, stop = at + packed, bits = 0, have = 0, out = ffi.new('uint8_t[?]', math.max(size, 1)), done = 0, size = size }
     repeat
         local final, kind = need(s, 1), need(s, 2)
         if kind == 0 then
@@ -187,8 +194,18 @@ function zip.list(data)
     return list
 end
 
+-- Сумма всего текста, большого тоже по частям.
+local function sum(text, rest)
+    local value, source = 0, ffi.cast('const char*', text)
+    for at = 0, #text - 1, REST do
+        value = zip.crc(source + at, math.min(REST, #text - at), value)
+        if rest and at > 0 then rest() end
+    end
+    return value
+end
+
 -- Содержимое файла из списка или nil и причина.
-function zip.read(data, item)
+function zip.read(data, item, rest)
     if item.locked then return nil, 'архив под паролем' end
     if data:sub(item.at + 1, item.at + 4) ~= 'PK\3\4' then return nil, 'архив повреждён' end
     local from = item.at + 30 + number(data, item.at + 26, 2) + number(data, item.at + 28, 2)
@@ -198,13 +215,13 @@ function zip.read(data, item)
     if item.method == 0 then
         text = data:sub(from + 1, from + item.packed)
     elseif item.method == 8 then
-        local ok, out, size = pcall(inflate, source, from, item.packed, item.size)
+        local ok, out, size = pcall(inflate, source, from, item.packed, item.size, rest)
         if not ok then return nil, tostring(out) end
         text = ffi.string(out, size)
     else
         return nil, 'архив сжат незнакомым способом'
     end
-    if #text ~= item.size or zip.crc(text, #text) ~= item.crc then return nil, 'файл ' .. item.name .. ' повреждён' end
+    if #text ~= item.size or sum(text, rest) ~= item.crc then return nil, 'файл ' .. item.name .. ' повреждён' end
     return text
 end
 

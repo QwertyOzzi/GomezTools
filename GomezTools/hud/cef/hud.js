@@ -2043,11 +2043,15 @@
         }
     }
 
+    // [GomezTools] the "Space" speedometer is drawn by the game itself, the usual one rests under it (cef\cosmo.js)
+    const speedoIsCovered = () => document.body.classList.contains('gt-cosmo');
+    const speedoIsShown = () => !speedo.classList.contains('speedo-hidden') && !speedoIsCovered();
+
     function snowIsVisible() {
         return !disposed && hudViewMode !== 2 && brush && snowLevel > 0 && container.classList.contains('arz-winter') &&
             !document.body.classList.contains('arzhud-menu-open') && // [PERF 2026-12-14] snow paused while settings menu is open
             ((hudSnowContext && container.style.display !== 'none') ||
-             (speedoSnowContext && !speedo.classList.contains('speedo-hidden')));
+             (speedoSnowContext && speedoIsShown()));
     }
 
     function drawSnow(now) {
@@ -2063,7 +2067,7 @@
         snowTime += elapsed * (gentleMotion.matches ? .00065 : .001);
         lastSnowFrame = now;
         if (hudSnowContext && container.style.display !== 'none') paintSnow(hudSnowContext, snowLevel * 2, 1);
-        if (speedoSnowContext && !speedo.classList.contains('speedo-hidden')) paintSnow(speedoSnowContext, snowLevel, 23);
+        if (speedoSnowContext && speedoIsShown()) paintSnow(speedoSnowContext, snowLevel, 23);
         snowFrame = requestAnimationFrame(drawSnow);
     }
 
@@ -3173,7 +3177,7 @@
     }
 
     function stepSpeedoAnimation(now) {
-        if (!speedoState.visible) {
+        if (!speedoState.visible || speedoIsCovered()) {
             speedoAnimFrame = null;
             return;
         }
@@ -3223,13 +3227,15 @@
     }
 
     function startSpeedoAnimIfNeeded() {
-        if (speedoState.visible && !speedoAnimFrame) {
+        if (speedoState.visible && !speedoAnimFrame && !speedoIsCovered()) {
             if (Math.abs(speedoState.speed - speedoState.displayedSpeed) >= 0.25) {
                 lastSpeedoTime = performance.now();
                 speedoAnimFrame = requestAnimationFrame(stepSpeedoAnimation);
             }
         }
     }
+
+    window.__gtSpeedoSync = () => { startSpeedoAnimIfNeeded(); syncSnow(); }; // [GomezTools] covered or shown again
 
     function updateSpeedoVisibility() {
         if (!dom.speedo) return;

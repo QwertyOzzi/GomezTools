@@ -298,7 +298,7 @@ local function digits(car, unit)
     if braking then br, bg, bb = 1, 0.62, 0.58 end
     letters(speed, 'big', X, 186, 'center', function(cell, at, scale) draw.glyph(cell, at, Y, scale, 1, 1, 1, 1, br, bg, bb, 1, 390, Y) end)
     write('KM/H', 'small', X, 538, 38, 'center', 0.87, 0.91, 1)
-    write(('%d KM'):format(floor((car.mileage or 0) + 0.5)), 'small', 900, 551, 34, 'center', 1, 1, 1)
+    if car.mileage then write(('%d KM'):format(floor(car.mileage + 0.5)), 'small', 900, 551, 34, 'center', 1, 1, 1) end
 
     -- те же пороги, что в hud.js
     local pulse = 0.55 + 0.45 * sin(S.t * 6)
@@ -306,14 +306,16 @@ local function digits(car, unit)
     local badHp, badFuel = hp <= (most >= 4000 and 3000 or 500), car.fuel ~= nil and fuel <= 15
     local width = write(('%d'):format(floor(hp + 0.5)), 'mid', 1192, 404, 78, 'left', 1, 1, 1)
     write('HP', 'small', 1204 + width, 404, 40, 'left', 0.77, 0.82, 0.94)
-    width = write(('%d'):format(floor(fuel + 0.5)), 'mid', 1192, 512, 78, 'left', 1, 1, 1)
-    write('L', 'small', 1204 + width, 512, 40, 'left', 0.77, 0.82, 0.94)
     if badHp then icon('car', 1156, 377, 1, 0.47, 0.45, pulse) else icon('car', 1156, 377, 0.62, 1, 0.84, 1) end
-    if badFuel then icon('pump', 1152, 485, 1, 0.47, 0.45, pulse) else icon('pump', 1152, 485, 0.81, 0.89, 1, 1) end
     local color = badHp and BAD or GREEN
     bar(1130, 422, 316, part(hp / most), unit, color[1], color[2])
-    color = badFuel and BAD or BLUE
-    bar(1130, 530, 352, part(fuel / tank), unit, color[1], color[2])
+    if car.fuel then -- без моста страница о бензине не знает, и «0 L» было бы неправдой
+        width = write(('%d'):format(floor(fuel + 0.5)), 'mid', 1192, 512, 78, 'left', 1, 1, 1)
+        write('L', 'small', 1204 + width, 512, 40, 'left', 0.77, 0.82, 0.94)
+        if badFuel then icon('pump', 1152, 485, 1, 0.47, 0.45, pulse) else icon('pump', 1152, 485, 0.81, 0.89, 1, 1) end
+        color = badFuel and BAD or BLUE
+        bar(1130, 530, 352, part(fuel / tank), unit, color[1], color[2])
+    end
     if car.doors then icon('door', 820, 272, 0.35, 0.91, 0.67, 1) else icon('door', 820, 272, 0.75, 0.80, 0.92, 0.34) end
     if car.lights then icon('lamp', 900, 272, 0.56, 0.86, 1, 1) else icon('lamp', 900, 272, 0.75, 0.80, 0.92, 0.34) end
     if car.engine then icon('engine', 980, 272, 1, 0.70, 0.36, 1) else icon('engine', 980, 272, 0.75, 0.80, 0.92, 0.34) end
