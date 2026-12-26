@@ -1,4 +1,4 @@
-# 1.12.2
+# 1.13
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -61,6 +61,9 @@ GomezTools/gov/init.lua
 GomezTools/gov/kf.lua
 GomezTools/gov/page.lua
 GomezTools/hud/ArizonaHUD.lua
+GomezTools/hud/cars.lua
+GomezTools/hud/cars_page.lua
+GomezTools/hud/carshot.lua
 GomezTools/hud/cef/cosmo.js
 GomezTools/hud/cef/hud.js
 GomezTools/hud/cef/online.js
@@ -74,10 +77,14 @@ GomezTools/hud/cosmo.lua
 GomezTools/hud/cosmo_draw.lua
 GomezTools/hud/cosmo_scene.lua
 GomezTools/hud/cosmo_shaders.txt
+GomezTools/hud/d3d.lua
 GomezTools/hud/frames.lua
 GomezTools/hud/init.lua
 GomezTools/hud/online.lua
 GomezTools/hud/page.lua
+GomezTools/hud/winter.bin
+GomezTools/hud/winter_scene.lua
+GomezTools/hud/winter_shaders.txt
 GomezTools/money/book.lua
 GomezTools/money/init.lua
 GomezTools/money/page.lua

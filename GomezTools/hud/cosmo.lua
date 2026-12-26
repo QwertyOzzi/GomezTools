@@ -1,7 +1,7 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Спидометр «Космос»: когда показывать, откуда взять числа и что делать, если не вышло. Рисует его игра, видеокартой:
--- cosmo_scene.lua решает, что где находится, cosmo_draw.lua отдаёт это Direct3D. Браузер Аризоны рисует процессором и такое
--- не потянет, поэтому страница (cef\cosmo.js) только говорит, что знает о машине, и прячет обычный спидометр.
+-- Спидометры «Космос» и «Зима»: когда показывать, откуда взять числа и что делать, если не вышло. Рисует их игра, видеокартой:
+-- cosmo_scene.lua и winter_scene.lua решают, что где находится, cosmo_draw.lua отдаёт это Direct3D. Браузер Аризоны рисует
+-- процессором и такое не потянет, поэтому страница (cef\cosmo.js) только говорит, что знает о машине, и прячет обычный спидометр.
 -- Пока выбран обычный, ничего из этого не загружено.
 local G, hud = ...
 local U = G.util
@@ -9,18 +9,25 @@ local raw = require 'mimgui'
 local cfg = hud.cfg
 
 local cosmo = {}
-local scene           -- появляется, когда «Космос» выбрали
+local KINDS = { -- виды, которые рисует видеокарта. Настройки каждого лежат в cfg под тем же именем
+    cosmo  = { scene = 'hud/cosmo_scene',  file = 'cosmo.bin',  name = 'Космический спидометр', at = 'космическом спидометре' },
+    winter = { scene = 'hud/winter_scene', file = 'winter.bin', name = 'Зимний спидометр',      at = 'зимнем спидометре' },
+}
+local scene, sceneKind -- появляется, когда такой вид выбрали
 local told = {}       -- последнее, что сказала страница о машине
 local car = {}        -- что показываем сейчас
 local seen, clear = 0, 1 -- насколько видно приборку и насколько эффекты, 0..1
 local last -- когда рисовали прошлый кадр
 local drawnFor, tries = 0, 0
+-- Поездка для снимка машины. number которая она, look как машина выглядит и lookAt с каких пор, taken какой её сняли и takenAt
+-- когда, left когда вышел, blind сколько раз машину не удалось прочитать
+local ride = { number = 0 }
 local state = 'idle'  -- idle картинки ещё не загружены, draw всё готово, off не вышло
-local KMH = 179.28625 / 50 -- та же скорость, что считает hud.js
+local shots = 0          -- сколько машин сняли за этот запуск
 local PROOF = 20      -- сек за рулём, после которых новая сборка проверена
 
 local WHY = {
-    file    = 'нет файла cosmo.bin или он испорчен, обнови тулс ещё раз',
+    file    = 'нет файла %s или он испорчен, обнови тулс ещё раз',
     shader  = 'видеокарта не приняла шейдеры',
     memory  = 'видеокарта не взяла картинки',
     refused = 'видеокарта отказалась рисовать',
@@ -29,40 +36,64 @@ local WHY = {
 
 ------------------------------------------------------------- проба и ошибки
 
+-- Настройки выбранного вида. nil: выбран обычный.
+local function mine() return KINDS[cfg.speedoKind] and cfg[cfg.speedoKind] end
+
+local function write() G.store.save() G.store.flush() end -- записать на диск сразу: при вылете будет поздно
+
 -- Первые секунды каждой новой версии пробные. Если игра за это время оборвётся, при следующем запуске вернётся обычный
 -- спидометр. Отметка стоит, только пока мы занимаем видеокарту: пешком её нет, и чужой вылет на спидометр не спишется.
--- На диск пишем сразу: при вылете будет поздно.
 local function trial(on)
-    if on and cfg.cosmo.proven == G.version or cfg.cosmo.trial == on then return end
-    cfg.cosmo.trial = on
-    G.store.save()
-    G.store.flush()
+    local my = mine()
+    if not my or on and my.proven == G.version or my.trial == on then return end
+    my.trial = on
+    write()
 end
 
 function cosmo.start()
-    if not cfg.cosmo.trial then return end
-    cfg.cosmo.trial = false
-    G.store.save()
-    if cfg.speedoKind ~= 'cosmo' then return end
-    cfg.speedoKind = 'usual'
-    G.hello.later('прошлый запуск игры оборвался на космическом спидометре, поэтому я вернул обычный. Включить снова: /gomez, «HUD», «Вид спидометра».', 'HUD', 'warn')
+    local broken = cfg.winter.shooting
+    if broken ~= '' then -- оборвалось, пока снимали машину: спидометр ни при чём, больше не снимаем только эту модель
+        cfg.winter.shooting, cfg.winter.skip[broken], cfg.winter.trial = '', true, false
+        G.store.save()
+        G.hello.later('прошлый запуск игры оборвался, когда я снимал машину с ID ' .. broken .. ' для зимнего спидометра. Больше её не снимаю, вместо неё будет картинка.', 'HUD', 'warn')
+    end
+    for id, kind in pairs(KINDS) do
+        if cfg[id].trial then
+            cfg[id].trial = false
+            G.store.save()
+            if cfg.speedoKind == id then
+                cfg.speedoKind = 'usual'
+                G.hello.later(('прошлый запуск игры оборвался на %s, поэтому я вернул обычный. Включить снова: /gomez, «HUD», «Вид спидометра».'):format(kind.at), 'HUD', 'warn')
+            end
+        end
+    end
+end
+
+local function drop() -- картинки видеокарте больше не нужны
+    if not scene then return end
+    if scene.shot then pcall(scene.shot.free) end
+    pcall(scene.draw.free)
+    scene.reset()
+    scene, sceneKind, car.view = nil, nil, nil
+    ride = { number = ride.number }
 end
 
 function cosmo.pick(kind)
     if cfg.speedoKind == kind then return end
-    cfg.speedoKind = kind
-    state, tries, seen, last = 'idle', 0, 0, nil
     trial(false)
+    cfg.speedoKind = kind
+    state, tries, seen, last, drawnFor = 'idle', 0, 0, nil, 0
     G.store.save()
 end
 
 -- Не вышло: возвращаем обычный и в настройках, иначе всё это повторялось бы при каждой поездке.
 local function fail(why)
+    local kind = KINDS[cfg.speedoKind] or KINDS.cosmo
     if WHY[why] then
-        G.chat.warn('Космический спидометр не включился: ' .. WHY[why] .. '. Вернул обычный', 'HUD')
+        G.chat.warn(('%s не включился: %s. Вернул обычный'):format(kind.name, WHY[why]:format(kind.file)), 'HUD')
     else
-        U.log('космический спидометр: ' .. tostring(why))
-        G.chat.warn('Ошибка в космическом спидометре, она записана в moonloader.log. Вернул обычный', 'HUD')
+        U.log(kind.name .. ': ' .. tostring(why))
+        G.chat.warn(kind.name .. ' не сработал, ошибка записана в moonloader.log. Вернул обычный', 'HUD')
     end
     cosmo.pick('usual')
     state = 'off'
@@ -81,19 +112,17 @@ function cosmo.caught(value)
 end
 
 local function tick(r, now)
-    local js, wanted = r.env.HudApi.js, cfg.speedoKind == 'cosmo'
+    local js, wanted = r.env.HudApi.js, KINDS[cfg.speedoKind] ~= nil
     if page and (page.run ~= r or not r.env.HudApi.ready()) then page = nil end -- страницу или двигатель перезагрузили
     if not wanted then
         if page then
             page = nil
             js('if(window.__gtCosmoDispose)window.__gtCosmoDispose();')
         end
-        if scene then -- картинки видеокарте больше не нужны
-            scene.draw.free()
-            scene = nil
-        end
+        drop()
         return
     end
+    if scene and sceneKind ~= cfg.speedoKind then drop() end -- выбрали другой вид, прошлый отдаём
     if not r.env.HudApi.ready() then return end
     if not page then
         local code = U.fs.read(G.root .. '\\hud\\cef\\cosmo.js')
@@ -123,12 +152,7 @@ function cosmo.tick(r, now) safely(tick, r, now) end
 local GAS, BRAKE, STEER = 16, 14, 0
 local keys = { gas = false, brake = false, steer = 0 }
 
--- Машина, которую ты ведёшь, или nil.
-local function driven()
-    if isPauseMenuActive() or not isSampAvailable() or not isCharInAnyCar(PLAYER_PED) then return end
-    local id = storeCarCharIsInNoSave(PLAYER_PED)
-    return getDriverOfCar(id) == PLAYER_PED and id or nil
-end
+local driven = hud.cars.driven
 
 -- Показания: чего страница не знает (нет моста или её только что перезагрузили), то берём у игры или не показываем.
 local READINGS = { 'fuel', 'maxFuel', 'mileage', 'doors', 'lights', 'engine', 'left', 'right' }
@@ -136,13 +160,70 @@ local NOTHING = {}
 local function read(id)
     local known = told.on and told or NOTHING
     for _, name in ipairs(READINGS) do car[name] = known[name] end
-    car.speed = getCarSpeed(id) * KMH
-    car.hp, car.maxHp = known.hp or getCarHealth(id), known.maxHp or 1000
+    car.speed = getCarSpeed(id) * hud.cars.KMH
+    local own = hud.cars.now or NOTHING -- что записано об этой машине, см. cars.lua
+    car.top, car.known = own.top, own.known
+    car.hp, car.maxHp = known.hp or getCarHealth(id), math.max(known.maxHp or 1000, own.hp or 0)
 end
 
 local function press()
     keys.gas, keys.brake = isButtonPressed(PLAYER_HANDLE, GAS), isButtonPressed(PLAYER_HANDLE, BRAKE)
     keys.steer = U.clamp((tonumber((getPadState(PLAYER_HANDLE, STEER))) or 0) / 128, -1, 1)
+end
+
+-------------------------------------------------------- снимок машины для «Зимы»
+
+-- Отметка на диске, какую модель снимаем: оборвётся игра, и в следующий раз её обойдём, см. cosmo.start. Когда машины одна
+-- за другой снимаются без вылета, отметка до следующей версии больше не нужна.
+local function mark(name)
+    local my = cfg.winter
+    if my.shooting == name or name ~= '' and my.tested == G.version then return end
+    my.shooting = name
+    if name ~= '' then write() else G.store.save() end
+end
+
+
+local function photo(id, clock)
+    local shot, my = scene.shot, cfg.winter
+    if not shot then return end
+    if not id then
+        ride.left = ride.left or clock
+        return mark('')
+    end
+    local model = getCarModel(id)
+    if ride.id ~= id or ride.model ~= model or ride.left and clock - ride.left > 60 then -- за минуту её могли поменять, снимаем снова
+        ride = { id = id, model = model, since = clock, number = ride.number + 1, askAt = clock + 1.5 } -- тюнинг и краска доходят не сразу
+    end
+    ride.left = nil
+    local name = tostring(model)
+    local wanted = my.car and not my.skip[name]
+    if wanted and clock >= ride.askAt then
+        ride.askAt = clock + 1
+        local look = shot.look(getCarPointer(id))
+        if not look then ride.blind = (ride.blind or 0) + 1 end -- не читается: чуть подождём и покажем запасную
+        if look ~= ride.look then ride.look, ride.lookAt = look, clock end
+        -- перекрасили по дороге: ждём, пока цвет устоится. Есть машины, что переливаются всё время
+        if look and look ~= ride.taken and (not ride.taken or clock - ride.lookAt > 2 and clock - ride.takenAt > 20) then
+            ride.taken, ride.takenAt = look, clock
+            shot.take(ride.number, function() return doesVehicleExist(id) and getCarPointer(id) or 0 end)
+        end
+    end
+    if shot.busy() then
+        mark(name)
+        shot.step()
+        if not shot.busy() then
+            shots = shots + 1
+            if shots >= 5 then my.tested = G.version end
+            mark('')
+        end
+    end
+    local own = shot.owner == ride.number
+    car.view = wanted and own and shot.now or nil
+    -- снимать не просили или не вышло: запасная картинка. Быстрой машине спорткар, остальным седан
+    if car.view or wanted and not (own and shot.state == 'off') and not shot.tired() and (ride.blind or 0) < 3 then car.spare = nil else
+        ride.spare = ride.spare or ((car.top or 0) > 260 and 'sport' or 'sedan')
+        car.spare = ride.spare
+    end
 end
 
 -------------------------------------------------------------------- рисование
@@ -155,8 +236,9 @@ local function look()
     local function value(field, usual)
         return U.clamp(tonumber(held and held[1] == field and held[2] or cfg.cosmo[field]) or usual, 0, 100) / 100
     end
+    local power = cfg.speedoKind == 'winter' and cfg.winter.power or nil
     local size = cfg.smooth ~= false and U.clamp(tonumber(hud.shownSpeedo or cfg.speedo) or 100, 50, 200) / 100 or 1
-    return { size = size * (told.compact and 0.72 or 1), fx = value('fx', 100), dense = value('dense', 35), seen = seen, clear = clear, map = told.map }
+    return { size = size * (told.compact and 0.72 or 1), fx = value('fx', 100), dense = value('dense', 35), power = power, seen = seen, clear = clear, map = told.map }
 end
 
 -- Что ответила видеокарта. Игра свёрнута или картинки ещё грузятся: это не отказ, просто ждём.
@@ -172,9 +254,9 @@ local function settle(ok, why)
 end
 
 local function draw()
-    local now = os.clock()
-    local dt = last and U.clamp(now - last, 0, 0.1) or 0
-    last = now
+    local clock = os.clock()
+    local dt = last and U.clamp(clock - last, 0, 0.1) or 0
+    last = clock
     gap = gap + (dt - gap) * 0.2 -- часы игры идут рывками по миллисекунде, сглаживаем
     local id = driven()
     if not scene.draw.ready then -- шаг загрузки за кадр, обычный спидометр пока на месте
@@ -199,18 +281,21 @@ local function draw()
             last = nil
             trial(false)
         end
+        mark('')
         scene.reset()
         return
     end
     if id then read(id) end
+    photo(id, clock)
     local settings = look()
-    scene.step(gap, car, keys, settings.fx)
+    scene.step(gap, car, keys, settings.fx, settings)
     trial(true)
     if settle(scene.draw.frame(function(w, h) scene.paint(w, h, car, settings) end)) then
         G.blur.again() -- меню открыто: мы под его размытым фоном, как и вся игра
         drawnFor = drawnFor + dt
-        if drawnFor > PROOF and cfg.cosmo.proven ~= G.version then
-            cfg.cosmo.trial, cfg.cosmo.proven = false, G.version
+        local my = mine()
+        if my and drawnFor > PROOF and my.proven ~= G.version then
+            my.trial, my.proven = false, G.version
             G.store.save()
         end
     end
@@ -225,13 +310,13 @@ local function needed() return driven() ~= nil or early() end
 -- Рисуем раньше меню, острова и уведомлений: они остаются сверху.
 local sub
 sub = raw.OnFrame(function()
-    if cfg.speedoKind ~= 'cosmo' or not G.events.alive('hud') then return false end
+    if not KINDS[cfg.speedoKind] or scene and sceneKind ~= cfg.speedoKind or not G.events.alive('hud') then return false end
     if seen > 0 then return true end
     local ok, need = pcall(needed)
     return ok and need
 end, G.ui.before, function()
     if not safely(function()
-        if not scene then scene = G.load('hud/cosmo_scene') end
+        if not scene then scene, sceneKind = G.load(KINDS[cfg.speedoKind].scene), cfg.speedoKind end
         draw()
     end) then seen, last = 0, nil end
 end)
@@ -242,22 +327,28 @@ G.events.on('hud', 'onD3DDeviceLost', function() if scene then scene.draw.lost()
 -- Блок выключают или скрипт закрывается: это не вылет, проба засчитана. Видеокарте возвращаем всё.
 function cosmo.stop()
     trial(false)
-    if scene then
-        pcall(scene.draw.free)
-        scene.reset()
-    end
+    drop()
+    mark('')
     page, last, seen, state, drawnFor = nil, nil, 0, 'idle', 0
 end
 
 -------------------------------------------------------------------- из меню
 
-cosmo.KINDS = { { 'usual', 'Обычный' }, { 'cosmo', 'Космос' } }
+cosmo.KINDS = { { 'usual', 'Обычный' }, { 'cosmo', 'Космос' }, { 'winter', 'Зима' } }
+cosmo.POWERS = { { 'light', 'Лёгкая' }, { 'mid', 'Средняя' }, { 'strong', 'Сильная' } }
 
--- show: только показать, пока держат ползунок.
+-- Ползунки «Космоса». show: только показать, пока держат ползунок.
 function cosmo.set(field, value, show)
     held = show and { field, value } or nil
     if show then return end
     cfg.cosmo[field] = value
+    G.store.save()
+end
+
+-- «Зима»: power сила снега, car показывать ли твою машину.
+function cosmo.setWinter(field, value)
+    cfg.winter[field] = value
+    if field == 'car' and value then cfg.winter.skip = {} end -- включили заново: пробуем и те, что не вышли
     G.store.save()
 end
 
@@ -266,6 +357,15 @@ function cosmo.status()
     if seen > 0 then return ('рисует видеокарта, в игре %d кадров/с'):format(U.round(raw.GetIO().Framerate)), 'ok' end
     if state == 'off' then return 'не вышло', 'err' end
     return 'готов, садись за руль', 'ok'
+end
+
+-- Что с твоей машиной в «Зиме»: текст и цвет.
+function cosmo.carStatus()
+    if not cfg.winter.car then return 'выключена', 'text3' end
+    if seen <= 0 or not scene or not scene.shot then return 'снимется, когда поедешь', 'text3' end
+    if car.view then return 'снята из игры', 'ok' end
+    if car.spare then return 'не вышло, показываю другую', 'warn' end
+    return 'снимаю…', 'text2'
 end
 
 return cosmo

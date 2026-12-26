@@ -6,6 +6,7 @@ local U, ui, theme = G.util, G.ui, G.theme
 local raw = require 'mimgui'
 local Vec2 = raw.ImVec2
 local frames = G.load('hud/frames')
+local drawCars = G.load('hud/cars_page', hud)
 
 local STYLES  = { { 1, 'Классический' }, { 2, 'Кибер' }, { 3, 'Зимний' } }
 local NUMBERS = { { 1, '$125.6кк' }, { 2, '$125.603.946' } }
@@ -84,7 +85,7 @@ end
 local FIELDS = { 'enabled', 'theme', 'frameStyle', 'frameAnim', 'glow', 'damage.enabled', 'payday.enabled', 'time.enabled',
     'radar.enabled', 'radar.frameStyle', 'radar.scale', 'radar.offsetX', 'radar.offsetY' }
 local LOOK  = { theme = 'amethyst', frameStyle = 'tactical', frameAnim = true, glow = 60, numbers = 1, smooth = true, size = 100, speedo = 100,
-    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35 }
+    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', winterCar = true }
 local PLACE = { ['radar.frameStyle'] = 'follow', ['radar.scale'] = 100, ['radar.offsetX'] = 0, ['radar.offsetY'] = 0 }
 
 local SETTERS = { -- то, что хранится не вместе с рамками окон
@@ -99,6 +100,8 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     speedoKind    = function(_, value) hud.cosmo.pick(value) end,
     cosmoFx       = function(_, value) hud.cosmo.set('fx', value) end,
     cosmoDense    = function(_, value) hud.cosmo.set('dense', value) end,
+    winterPower   = function(_, value) hud.cosmo.setWinter('power', value) end,
+    winterCar     = function(_, value) hud.cosmo.setWinter('car', value) end,
 }
 
 local function read(state)
@@ -238,11 +241,21 @@ local function drawSize(state)
     end)
 end
 
--- Спидометр: обычный из hud.js или «Космос» (hud\cosmo.lua). Пока держат ползунок, на экране уже новое число.
+-- Спидометр: обычный из hud.js или те, что рисует видеокарта (hud\cosmo.lua). Пока держат ползунок, на экране уже новое число.
 local tried, triedAt = nil, 0
 local function drawSpeedo(state)
     ui.section('Спидометр')
-    pick('Вид спидометра', '«Космос»: 3D-приборка и эффекты полёта по краям экрана, пока ты за рулём', hud.cosmo.KINDS, state.speedoKind, SETTERS.speedoKind)
+    pick('Вид спидометра', state.speedoKind == 'winter' and 'Ледяная приборка, внутри едет твоя машина, а навстречу летит снег' or state.speedoKind == 'cosmo'
+        and '3D-приборка и эффекты полёта по краям экрана, пока ты за рулём' or '«Космос» и «Зима»: большая приборка и эффекты вокруг экрана', hud.cosmo.KINDS, state.speedoKind, SETTERS.speedoKind)
+    if state.speedoKind == 'winter' then
+        pick('Сила снега', 'Сколько снега и ветра летит навстречу. Лёгкая самая лёгкая и для видеокарты', hud.cosmo.POWERS, state.winterPower, SETTERS.winterPower)
+        switch('Моя машина в приборке', 'Берёт модель прямо из игры, со своим цветом. Выключи, и будет обычный седан', state.winterCar, SETTERS.winterCar)
+        local text, color = hud.cosmo.status()
+        ui.value('Сейчас', nil, text, color)
+        text, color = hud.cosmo.carStatus()
+        ui.value('Твоя машина', nil, text, color)
+        return
+    end
     if state.speedoKind ~= 'cosmo' then return end
     local fx = slide('Сила эффектов', 'Полосы, камни и цвета вокруг экрана. На 0 останется одна приборка, это легче для видеокарты', state.cosmoFx, 0, 100, 5, '%d%%', SETTERS.cosmoFx)
     local dense = slide('Плотность эффектов', 'Меньше: прозрачные и светятся. Больше: яркие, но сильнее закрывают игру', state.cosmoDense, 0, 100, 5, '%d%%', SETTERS.cosmoDense)
@@ -412,6 +425,7 @@ end
 
 return {
     { id = 'look',    title = 'Оформление', draw = drawLook,  footer = footer(LOOK) },
+    { id = 'cars',    title = 'Машины',     draw = drawCars },
     { id = 'radar',   title = 'Радар',      draw = drawRadar, footer = footer(PLACE) },
     { id = 'browser', title = 'Браузер',    draw = drawBrowser },
 }

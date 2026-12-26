@@ -2,19 +2,23 @@
 -- Спидометр «Космос»: что происходит и что где нарисовано. Скорость, кнопки и показатели приходят из cosmo.lua,
 -- рисует всё cosmo_draw.lua. Места приборки в её единицах, 1800 x 780.
 local G = ...
-local draw = G.load('hud/cosmo_draw')
+local draw = G.load('hud/cosmo_draw', { file = 'cosmo.bin', round = { nebula = 'all' },
+    order = { 'nebula', 'galaxy', 'dash', 'light', 'mask', 'rocks', 'ship', 'fire', 'text' } })
 local floor, max, min, abs, exp, pow = math.floor, math.max, math.min, math.abs, math.exp, math.pow
 local sin, cos, atan2, sqrt, random, PI = math.sin, math.cos, math.atan2, math.sqrt, math.random, math.pi
 
 local scene = { draw = draw }
 
-local TOP = 650 -- км/ч: здесь кончается светящаяся лента и эффекты на пределе
+-- Шкала сцены: здесь кончается светящаяся лента и эффекты на пределе. Предел у каждой машины свой, поэтому её скорость
+-- сначала растягиваем на эту шкалу (S.u), а цифры показывают настоящую (S.v).
+local TOP = 650
+local CALM = 480 -- выше не поднимаемся, пока предел машины не известен: вдруг она едет вдвое быстрее
 
--- warp 0..1 сила эффектов, hyper 0..1 предел, flash короткая вспышка, red тормоз, bend и bank поворот, thrust двигатели,
+-- top предел машины, warp 0..1 сила эффектов, hyper 0..1 предел, flash короткая вспышка, red тормоз, bend и bank поворот, thrust двигатели,
 -- left и right лампы поворотников, escort сколько секунд назад стартовала пара истребителей, way пройденный путь
 local S
 function scene.reset()
-    S = { t = S and S.t or 0, v = 0, acc = 0, way = S and S.way or 0, warp = 0, hyper = 0, flash = 0, red = 0, bend = 0, bank = 0,
+    S = { t = S and S.t or 0, v = 0, u = 0, top = S and S.top or TOP, acc = 0, way = S and S.way or 0, warp = 0, hyper = 0, flash = 0, red = 0, bend = 0, bank = 0,
         thrust = 0.12, left = 0, right = 0, blink = 0, zone = 0, escort = 99 }
     scene.S, scene.debris = S, {}
 end
@@ -32,7 +36,7 @@ local function between(a, b) return a + random() * (b - a) end
 -- Палитра: меняется со скоростью и медленно плывёт сама. Та же, что pal в cosmo_shaders.txt.
 local COLORS = { { 0.10, 0.22, 0.95 }, { 0.55, 0.10, 0.95 }, { 1, 0.13, 0.52 }, { 1, 0.42, 0.08 }, { 0.05, 0.85, 0.95 } }
 local function pal(x)
-    local q = fract((part(S.v / TOP) * 1.15 + S.t % 900 * 0.012) * 0.55 + x * 0.45) * 5
+    local q = fract((part(S.u / TOP) * 1.15 + S.t % 900 * 0.012) * 0.55 + x * 0.45) * 5
     local i = min(floor(q), 4)
     local a, b, t = COLORS[i + 1], COLORS[(i + 1) % 5 + 1], smooth(i, i + 1, q)
     return mix(a[1], b[1], t), mix(a[2], b[2], t), mix(a[3], b[3], t)
@@ -63,35 +67,39 @@ local function launch()
 end
 
 local emit = 0
--- car: { speed, left, right } и показатели для цифр, keys: { gas, brake, steer }, fx: сила эффектов 0..1.
+-- car: { speed, top предел этой машины, known знаем ли его, left, right } и показатели для цифр, keys: { gas, brake, steer }, fx: сила эффектов 0..1.
 function scene.step(dt, car, keys, fx)
     dt = min(dt, 0.05)
     if dt <= 0 then return end
     local function toward(speed) return min(1, dt * speed) end
-    local before, target = S.v, max(0, car.speed)
+    local before, was, target = S.v, S.u, max(0, car.speed)
     S.t = S.t + dt
     S.v = S.v + (target - S.v) * (1 - exp(-dt * 14))
     if abs(target - S.v) < 0.3 then S.v = target end
+    local top = max(30, car.top or TOP)
+    S.top = S.v < 5 and top or S.top + (top - S.top) * toward(1.5)
+    S.u = S.v * TOP / S.top
+    if not car.known then S.u = min(S.u, CALM) end
     S.acc = S.acc + (clamp((S.v - before) / dt / 75, -2, 1) - S.acc) * toward(5)
     local gas, brake = keys.gas, keys.brake and S.acc < 0.03 -- задний ход это не торможение
     local both = car.left and car.right
     local turn = both and 0 or car.right and 1 or car.left and -1 or 0
-    local k = part(S.v / TOP)
+    local k = part(S.u / TOP)
     if k > 0 then S.way = S.way + dt * (0.03 + 0.5 * pow(k, 1.05)) * part(S.v / 18) end
     S.red = S.red + ((brake and S.v > 2 and 1 or 0) - S.red) * toward(7)
     S.bend = S.bend + (keys.steer * part(S.v / 90) - S.bend) * toward(1.4)
     S.bank = S.bank + ((keys.steer ~= 0 and keys.steer or turn * 0.6) * part(S.v / 60) * 34 - S.bank) * toward(2.2)
     S.thrust = S.thrust + ((gas and 1 or 0.1 + 0.35 * k) - S.thrust) * toward(gas and 7 or 3)
     -- эффекты начинаются с первого нажатия газа и ровно растут до предела
-    local warp = 0.3 * smooth(2, 70, S.v) + 0.3 * smooth(60, 300, S.v) + 0.4 * smooth(280, 590, S.v)
+    local warp = 0.3 * smooth(2, 70, S.u) + 0.3 * smooth(60, 300, S.u) + 0.4 * smooth(280, 590, S.u)
     S.warp = S.warp + (max(warp, gas and 0.1 or 0) - S.warp) * toward(3.5)
-    S.hyper = S.hyper + (smooth(515, 590, S.v) - S.hyper) * toward(3)
+    S.hyper = S.hyper + (smooth(515, 590, S.u) - S.hyper) * toward(3)
     S.flash = S.flash * exp(-dt * 2.4)
-    local zone = floor(S.v / 100)
+    local zone = floor(S.u / 100)
     if zone > S.zone and zone < 5 then S.flash = max(S.flash, 0.28) end
     if gas and before < 3 and S.v >= 3 then S.flash = max(S.flash, 0.45) end
     S.escort = S.escort + dt
-    if S.v > 540 and before <= 540 and S.escort > 12 then S.flash, S.escort = 1, 0 end
+    if S.u > 540 and was <= 540 and S.escort > 12 then S.flash, S.escort = 1, 0 end
     S.zone = zone
     S.blink = (turn ~= 0 or both) and S.blink + dt * 1.35 or 0
     local lamp = (turn ~= 0 or both) and 0.5 - 0.5 * cos(S.blink * PI * 2) or 0
@@ -175,7 +183,7 @@ end
 local MAP, CHAT, HUD = { 0.02, 0.74, 0.21, 0.96, 0.10 }, { 0, 0, 0.33, 0.27, 0.30 }, { 0.87, 0, 1, 0.16, 0.25 }
 
 local function effects(w, h, at, fx, dense, zones)
-    local k, seen, map = part(S.v / TOP), smooth(3, 60, S.v) * fx, zones[1]
+    local k, seen, map = part(S.u / TOP), smooth(3, 60, S.v) * fx, zones[1]
     draw.sheet(0, 0, w, h, true)
     draw.flush('EFFECTS')
     -- над картой, чатом и HUD летящее почти прозрачное
@@ -201,7 +209,7 @@ local function effects(w, h, at, fx, dense, zones)
             elseif o.kind == 2 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 0.1, 0.55, 1, a * 0.28, 0, 0, dense) end
         end
     end
-    -- пара истребителей обгоняет, когда пробиваешь 540
+    -- пара истребителей обгоняет, когда до предела машины остаётся совсем немного
     for side = -1, 1, 2 do
         local u = S.escort / 3 - (side > 0 and 0.07 or 0)
         if u > 0 and u < 1 then
@@ -281,7 +289,7 @@ local function digits(car, unit)
     local X, Y, speed = 505, 486, ('%d'):format(floor(S.v + 0.5))
     local r, g, b = pal(0.05)
     local braking = S.red > 0.5
-    local kick = part(part(S.v / TOP) * 0.5 + max(0, S.acc) * 0.7 + S.flash * 0.6)
+    local kick = part(part(S.u / TOP) * 0.5 + max(0, S.acc) * 0.7 + S.flash * 0.6)
     if kick > 0.05 then -- цветной след за цифрами
         local r2, g2, b2 = pal(0.35)
         for i = 5, 1, -1 do
@@ -322,7 +330,7 @@ local function digits(car, unit)
 end
 
 local function cluster(w, h, at, car)
-    local width, k = at.w * w, part(S.v / TOP)
+    local width, k = at.w * w, part(S.u / TOP)
     local unit = width / 1800
     local shake = S.warp * S.warp
     draw.turned(at.x * w, at.y * h, 900, 390, S.bend * 0.012 + sin(S.t * 31) * shake * 0.0012, unit * (1 + S.acc * 0.012))
@@ -355,7 +363,7 @@ function scene.paint(w, h, car, look)
     local at = scene.place(w, h, look.size)
     local zones = { look.map or MAP, CHAT, HUD }
     draw.const(0, w, h, S.t % 900, S.way)
-    draw.const(1, part(S.v / TOP), S.warp, S.hyper, S.flash)
+    draw.const(1, part(S.u / TOP), S.warp, S.hyper, S.flash)
     draw.const(2, S.acc, S.red, S.bend, S.left)
     draw.const(3, S.right, look.fx, S.thrust, look.dense)
     draw.const(4, at.x, 1 - at.y, at.w * 0.418, at.w * w / h * 0.1495)

@@ -9,9 +9,11 @@ local ffi = require 'ffi'
 local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true, hosts = {},
     banner = { view = 'full', hide = false, corner = 'full' }, -- вид онлайна на экране; corner: чей угол записан в месте баннера
     smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
-    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' } }) -- какой спидометр: usual или cosmo, см. cosmo.lua
+    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo или winter, см. cosmo.lua
+    winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} } }) -- shooting, tested и skip: съёмка машины
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
-local cosmo = G.load('hud/cosmo', hud) -- спидометр «Космос»
+hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
+local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос» и «Зима»
 hud.cosmo = cosmo
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
@@ -290,7 +292,7 @@ local function build()
 
     -- Это страница получает перед hud.js: рисование гладких рамок (cef\vector.js) и размеры. HUD сразу
     -- появляется в нужном виде. Нет файла или он упал, HUD работает со старыми рамками.
-    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. theirsCode() end
+    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. theirsCode() end
     function env.hudDaily() return daily and daily[1] end
     function env.hudCash() return G.byId.money and G.byId.money.cash() end
 
@@ -321,7 +323,7 @@ local function build()
         return bannerCode(r) .. code .. ECHO
     end
 
-    -- Ответы страницы: замеры браузера (cef\stats.js), подпись места (cef\place.js), спидометр «Космос» (cef\cosmo.js)
+    -- Ответы страницы: замеры браузера (cef\stats.js), подпись места (cef\place.js), спидометр от видеокарты (cef\cosmo.js)
     -- и данные учёта (echo в cef\online.js). Данные
     -- учёта идут кусками: пакет длиннее 4096 байт двигатель не увидит.
     function env.catchFromPage(data)
@@ -464,6 +466,7 @@ function hud.state()
     if state then -- это храним мы, а не двигатель
         state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
         state.speedoKind, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense
+        state.winterPower, state.winterCar = cfg.winter.power, cfg.winter.car
     end
     return state
 end
@@ -475,7 +478,7 @@ function hud.setLook(field, value)
     hud.call(function(env) env.HudApi.js(lookCode()) end, true)
 end
 function hud.showLook(size, speedo)
-    hud.shownSpeedo = speedo -- «Космос» рисует не страница, ему число нужно здесь
+    hud.shownSpeedo = speedo -- «Космос» и «Зиму» рисует не страница, им число нужно здесь
     hud.call(function(env) env.HudApi.js(lookCode(size, speedo)) end, true)
 end
 
@@ -621,6 +624,15 @@ function hud.tick(now)
     if not r.commands.hudmenu then return end
     if cfg.banner.hide and cfg.banner.view ~= 'hud' and sampIsChatInputActive() then hud.hold('chat') end
     keepLive(r, now)
+    if not hud.carsBroken then -- без книжки машин HUD обойдётся, поэтому её ошибка его не роняет
+        local ok, why = pcall(hud.cars.tick, now)
+        if not ok then
+            hud.carsBroken, hud.cars.now = true, nil
+            U.log('книжка машин: ' .. tostring(why))
+        end
+        local scale = ok and r.env.HudApi.ready() and hud.cars.code()
+        if scale then r.env.HudApi.js(scale) end
+    end
     cosmo.tick(r, now)
     if hud.online and now >= (r.compareAt or 0) and not isPauseMenuActive() then
         r.compareAt = now + 2
@@ -644,6 +656,7 @@ function hud.stop(quit)
     local old = run
     run = nil
     cosmo.stop()
+    hud.cars.stop()
     if not old then return end
     local env, queue = old.env, old.env.ArzHudCefQueue
     local state = old.commands.hudmenu and env.HudApiState()

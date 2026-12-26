@@ -1,5 +1,5 @@
 // GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
-// The page side of the "Space" speedometer. The game itself draws it (hud\cosmo.lua, Direct3D), the page only tells what it
+// The page side of the "Space" and "Winter" speedometers. The game itself draws them (hud\cosmo.lua, Direct3D), the page only tells what it
 // knows about the car and hides the usual speedometer meanwhile. No word from Lua for a few seconds: the usual one is back.
 (function () {
     'use strict';

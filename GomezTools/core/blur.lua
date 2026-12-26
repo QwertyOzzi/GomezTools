@@ -127,7 +127,7 @@ local function draw()
     raw.GetBackgroundDrawList():AddImage(ffi.cast('void *', step.texture), Vec2(0, 0), size, Vec2(x, y), Vec2(1 - x, 1 - y), theme.u32(SHADE, part))
 end
 
--- Спидометр «Космос» рисует прямо в кадр игры, уже после нашего снимка, и размытый фон закрыл бы его. Поэтому он просит
+-- «Космос» и «Зима» рисуются прямо в кадр игры, уже после нашего снимка, и размытый фон закрыл бы их. Поэтому они просят
 -- снять кадр ещё раз: текстура та же, и на экран попадёт то, что в ней окажется к концу кадра.
 function blur.again() if shot then capture(shot) end end
 

@@ -57,6 +57,9 @@ ffi.cdef [[
     int __stdcall gt_removeFolder(const unsigned short* path) __asm__("RemoveDirectoryW");
     unsigned long __stdcall gt_processId(void) __asm__("GetCurrentProcessId");
 
+    typedef struct { void *base, *whole; unsigned long first, size, state, access, kind; } gt_memory;
+    size_t __stdcall gt_memoryAbout(const void* address, gt_memory* about, size_t size) __asm__("VirtualQuery");
+
     typedef struct { unsigned int size; void* window; unsigned long flags; unsigned int count; unsigned long pause; } gt_flash;
     int __stdcall gt_flashWindow(gt_flash* info) __asm__("FlashWindowEx");
     typedef struct { unsigned int size, flags; void* shape; long x, y; } gt_cursor;
@@ -108,6 +111,20 @@ end
 -- Пути MoonLoader отдаёт в системной кодировке (ANSI), текст внутри проекта в UTF-8.
 function win.utf8ToAnsi(text) local wide, n = win.wide(text, win.UTF8); return n > 0 and win.narrow(wide, win.ANSI, n) or '' end
 function win.ansiToUtf8(text) local wide, n = win.wide(text, win.ANSI); return n > 0 and win.narrow(wide, win.UTF8, n) or '' end
+
+-- Можно ли читать этот кусок памяти. at: число, адрес. Спрашиваем Windows, саму память не трогаем.
+local memory
+function win.readable(at, size)
+    memory = memory or ffi.new('gt_memory')
+    local till = at + size
+    while at < till do
+        if kernel.gt_memoryAbout(ffi.cast('void*', at), memory, ffi.sizeof(memory)) == 0 then return false end
+        -- 0x1000: память выдана, 0xEE: любой доступ на чтение, 0x100: страница-ловушка
+        if memory.state ~= 0x1000 or bit.band(memory.access, 0xEE) == 0 or bit.band(memory.access, 0x100) ~= 0 then return false end
+        at = tonumber(ffi.cast('uintptr_t', memory.base)) + memory.size
+    end
+    return true
+end
 
 function win.ticks() return tonumber(kernel.GetTickCount()) end
 function win.processId() return tonumber(kernel.gt_processId()) end -- свой у каждого запуска игры

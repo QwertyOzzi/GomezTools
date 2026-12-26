@@ -3158,6 +3158,20 @@
 
     window.__gtSpeedoState = speedoState; // [GomezTools] cef\cosmo.js reads the car from here
 
+    // [GomezTools] hud\cars.lua knows how fast this very car goes and its best HP: the colours and the bar follow that.
+    let carTop = 650, carKnown = true, carHp = 0;
+    window.__gtCar = (top, known, hp) => {
+        carTop = top > 0 ? top : 650;
+        carKnown = !!known;
+        carHp = hp > 0 ? hp : 0;
+        if (!speedoState.visible) return;
+        renderSpeedDynamics(speedoState.displayedSpeed);
+        if (dom.rpmFill) dom.rpmFill.style.width = Math.min(Math.max((speedoState.displayedSpeed / carTop) * 100, 0), 100).toFixed(1) + '%';
+        prevSpeedoHp = -1;
+        updateSpeedoHP();
+    };
+    if (window.__gtCarNow) window.__gtCar.apply(null, window.__gtCarNow); // told before this page part was here
+
     let speedoAnimFrame = null;
     let lastSpeedoTime = performance.now();
     let lastRenderedSpeed = -1;
@@ -3166,8 +3180,8 @@
 
     function renderSpeedDynamics(speed) {
         if (!dom.speedVal) return;
-        const ratio = Math.max(0, Math.min(speed / 650, 1));
-        const heat = Math.max(0, (ratio - 0.55) / 0.45);
+        const ratio = Math.max(0, Math.min(speed / carTop, 1));
+        const heat = Math.min(Math.max(0, (ratio - 0.55) / 0.45), carKnown ? 1 : 0.25); // no red until the top speed is known
         const hue = Math.round(185 * (1 - heat));
         dom.speedVal.style.setProperty('color', heat > 0 ? 'hsl(' + hue + ', 100%, 88%)' : '#ffffff', 'important');
         dom.speedVal.style.setProperty('text-shadow', '0 0 ' + (4 + ratio * 5).toFixed(1) + 'px hsla(' + hue + ',100%,65%,.38), 0 1px 2px #000', 'important');
@@ -3193,7 +3207,7 @@
                 lastRenderedSpeed = finalInt;
                 if (dom.speedVal) dom.speedVal.textContent = finalInt;
                 if (dom.rpmFill) {
-                    const pct = Math.min(Math.max((finalInt / 650) * 100, 0), 100);
+                    const pct = Math.min(Math.max((finalInt / carTop) * 100, 0), 100);
                     dom.rpmFill.style.width = pct.toFixed(1) + '%';
                 }
             }
@@ -3218,7 +3232,7 @@
             renderSpeedDynamics(speedoState.displayedSpeed);
             if (dom.speedVal) dom.speedVal.textContent = dispInt;
             if (dom.rpmFill) {
-                const pct = Math.min(Math.max((dispInt / 650) * 100, 0), 100);
+                const pct = Math.min(Math.max((dispInt / carTop) * 100, 0), 100);
                 dom.rpmFill.style.width = pct.toFixed(1) + '%';
             }
         }
@@ -3307,10 +3321,11 @@
     function updateSpeedoHP() {
         if (!dom.hpVal || (speedoState.hp + ":" + speedoState.maxHp) === prevSpeedoHp) return;
         dom.hpVal.textContent = Math.round(speedoState.hp);
-        const warningThreshold = speedoState.maxHp >= 4000 ? 3000 : 500;
+        const most = Math.max(speedoState.maxHp || 1000, carHp);
+        const warningThreshold = most >= 4000 ? 3000 : 500;
         setVehicleWarning(dom.hpVal, speedoState.hp <= warningThreshold);
         if (dom.hpFill) {
-            const hpPct = Math.min(Math.max((speedoState.hp / (speedoState.maxHp || 1000)) * 100, 0), 100);
+            const hpPct = Math.min(Math.max((speedoState.hp / most) * 100, 0), 100);
             dom.hpFill.style.width = hpPct.toFixed(1) + '%';
             if (hpPct < 25) {
                 dom.hpFill.style.background = 'linear-gradient(90deg, #ff1744, #ff5252)';

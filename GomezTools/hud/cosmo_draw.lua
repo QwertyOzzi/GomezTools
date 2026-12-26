@@ -1,65 +1,31 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Рисование спидометра «Космос» видеокартой игры: Direct3D 9 напрямую, без браузера и без mimgui.
--- Картинки, готовые шейдеры и цифры лежат в cosmo.bin, исходник шейдеров в cosmo_shaders.txt. Что и где рисовать,
--- решает cosmo_scene.lua, здесь только доставка на видеокарту: загрузить, собрать вершины, отдать, вернуть всё как было.
-local G = ...
+-- Рисование «Космоса» и «Зимы» видеокартой игры: Direct3D 9 напрямую, без браузера и без mimgui.
+-- Картинки, готовые шейдеры и цифры лежат в cosmo.bin и winter.bin, исходники шейдеров в cosmo_shaders.txt и winter_shaders.txt.
+-- Что и где рисовать, решают cosmo_scene.lua и winter_scene.lua, здесь только доставка на видеокарту: загрузить, собрать
+-- вершины, отдать, вернуть всё как было. kit говорит, с чем работать:
+--   file имя файла, order картинки по порядку register(s0), s1 и дальше, round какие повторяются по кругу,
+--   flakes сколько вещей в общем рое (их места считает шейдер FLY)
+local G, kit = ...
 local U = G.util
 local ffi = require 'ffi'
 
 local draw = { ready = false } -- ready: картинки и шейдеры уже у видеокарты
-local FILE = G.root .. '\\hud\\cosmo.bin'
+local FILE = G.root .. '\\hud\\' .. kit.file
 
--- Номера функций в таблицах Direct3D 9. Меняться они не могут, на них держатся все программы.
-local function kind(text) return ffi.typeof('long (__stdcall *)(void *' .. text .. ')') end
-local DEVICE = {
-    state        = { 3,   kind '' },
-    backBuffer   = { 18,  kind ', unsigned int, unsigned int, int, void **' },
-    texture      = { 23,  kind ', unsigned int, unsigned int, unsigned int, unsigned long, int, int, void **, void *' },
-    setTarget    = { 37,  kind ', unsigned long, void *' },
-    getTarget    = { 38,  kind ', unsigned long, void **' },
-    setDepth     = { 39,  kind ', void *' },
-    getDepth     = { 40,  kind ', void **' },
-    begin        = { 41,  kind '' },
-    finish       = { 42,  kind '' },
-    setView      = { 47,  kind ', const void *' },
-    render       = { 57,  kind ', int, unsigned long' },
-    block        = { 59,  kind ', int, void **' },
-    setTexture   = { 65,  kind ', unsigned long, void *' },
-    sampler      = { 69,  kind ', unsigned long, int, unsigned long' },
-    triangles    = { 83,  kind ', int, unsigned int, const void *, unsigned int' },
-    layout       = { 86,  kind ', const void *, void **' },
-    setLayout    = { 87,  kind ', void *' },
-    vertex       = { 91,  kind ', const void *, void **' },
-    setVertex    = { 92,  kind ', void *' },
-    pixel        = { 106, kind ', const void *, void **' },
-    setPixel     = { 107, kind ', void *' },
-    constants    = { 109, kind ', unsigned int, const float *, unsigned int' },
-}
-local RELEASE, APPLY = { 2, kind '' }, { 5, kind '' }
-local ABOUT, LOCK, UNLOCK = { 12, kind ', void *' }, { 19, kind ', unsigned int, void *, const void *, unsigned long' }, { 20, kind ', unsigned int' }
-
-local pointers = ffi.typeof('void ***')
-local function method(object, about) return ffi.cast(about[2], ffi.cast(pointers, object)[0][about[1]]) end
-local function release(object) if object ~= nil then method(object, RELEASE)(object) end end
-
-local box = ffi.new('void *[1]')
-local function taken(result) -- что вернула функция создания
-    if result < 0 or box[0] == nil then return nil end
-    local object = box[0]
-    box[0] = nil
-    return object
-end
+local d3d = G.load('hud/d3d')
+local DEVICE, method, release, box, taken = d3d.DEVICE, d3d.method, d3d.release, d3d.box, d3d.taken
+local APPLY, ABOUT, LOCK, UNLOCK, BIND = d3d.APPLY, d3d.ABOUT, d3d.LOCK, d3d.UNLOCK, d3d.BIND
 
 ------------------------------------------------------------------- загрузка
 
-local FORMATS = { DXT1 = 0x31545844, DXT5 = 0x35545844, X8 = 22, A8L8 = 51 }
+local FORMATS = { DXT1 = 0x31545844, DXT5 = 0x35545844, A8 = 21, X8 = 22, A8L8 = 51 }
 local BLOCK = { DXT1 = 8, DXT5 = 16 }        -- байт на квадрат 4x4
-local POINT = { X8 = 4, A8L8 = 2 }           -- байт на точку
+local POINT = { A8 = 4, X8 = 4, A8L8 = 2 }           -- байт на точку
 local MANAGED, DEFAULT, DYNAMIC = 1, 0, 0x200
 
--- Порядок как в шейдерах: register(s0), s1 и дальше. Повторяется только туманность.
-local ORDER = { 'nebula', 'galaxy', 'dash', 'light', 'mask', 'rocks', 'ship', 'fire', 'text' }
-local set -- всё, что лежит на видеокарте: { device, textures, shaders, layout, fragile }
+local ORDER, ROUND = kit.order, kit.round
+local VERTEX = { VS = true, FLY = true, SHOTV = true } -- эти шейдеры для вершин, остальные для точек
+local set -- всё, что лежит на видеокарте: { device, textures, shaders, layout, fragile, swarm, swarmLayout }
 local left -- что ещё загрузить: шаги по порядку, по одному на кадр
 
 function draw.free()
@@ -68,7 +34,7 @@ function draw.free()
     if not set then return end
     for _, object in pairs(set.textures) do release(object) end
     for _, object in pairs(set.shaders) do release(object) end
-    release(set.layout)
+    release(set.layout) release(set.swarm) release(set.swarmLayout)
     set = nil
 end
 
@@ -102,6 +68,36 @@ end
 local PIECE = 1048576
 local warm -- ниже, рядом с рисованием
 
+-- Рой: по шесть вершин на вещь, в вершине четыре случайных числа и угол квадрата. Лежит на видеокарте, каждый кадр не меняется.
+local function swarm(device)
+    local size = kit.flakes * 6 * 24
+    set.swarm = taken(method(device, DEVICE.vertices)(device, size, 8, 0, MANAGED, box, nil))
+    if not set.swarm then
+        set.swarm = taken(method(device, DEVICE.vertices)(device, size, 8 + DYNAMIC, 0, DEFAULT, box, nil))
+        set.fragile = true
+    end
+    if not set.swarm or method(set.swarm, BIND)(set.swarm, 0, 0, box, 0) < 0 then return nil, 'memory' end
+    local v, seed = ffi.cast('float *', box[0]), 77
+    local function random()
+        seed = seed * 16807 % 2147483647
+        return seed / 2147483647
+    end
+    for i = 0, kit.flakes - 1 do
+        local a, b, c, d = random(), random(), random(), random()
+        for k = 0, 5 do
+            local p = v + (i * 6 + k) * 6
+            p[0], p[1], p[2], p[3], p[4], p[5] = a, b, c, d, (k == 1 or k > 3) and 1 or -1, (k == 2 or k == 3 or k == 5) and 1 or -1
+        end
+    end
+    box[0] = nil
+    method(set.swarm, d3d.UNBIND)(set.swarm)
+    local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[3]')
+    parts[0], parts[1], parts[2] = { 0, 0, 3, 0, 0, 0 }, { 0, 16, 1, 0, 5, 0 }, { 255, 0, 17, 0, 0, 0 }
+    set.swarmLayout = taken(method(device, DEVICE.layout)(device, parts, box))
+    if not set.swarmLayout then return nil, 'shader' end
+    return true
+end
+
 local function plan(device)
     local read = G.win.pieces(FILE, PIECE)
     if not read then return nil, 'file' end
@@ -115,7 +111,7 @@ local function plan(device)
             later(function()
                 local code = ffi.new('uint32_t[?]', place[2] / 4) -- код должен лежать ровно, по четыре байта
                 ffi.copy(code, bytes + place[1], place[2])
-                local shader = taken(method(device, name == 'VS' and DEVICE.vertex or DEVICE.pixel)(device, code, box))
+                local shader = taken(method(device, VERTEX[name] and DEVICE.vertex or DEVICE.pixel)(device, code, box))
                 if not shader then return nil, 'shader' end
                 set.shaders[name] = shader
                 return true
@@ -129,6 +125,7 @@ local function plan(device)
             if not set.layout then return nil, 'shader' end
             return true
         end)
+        if kit.flakes then later(function() return swarm(device) end) end
         for name, about in pairs(info.tex) do
             later(function()
                 set.textures[name] = picture(device, about, bytes)
@@ -137,9 +134,9 @@ local function plan(device)
             end)
         end
         for name in pairs(info.shaders) do
-            if name ~= 'VS' then later(function() return warm(device, name) end) end
+            if not VERTEX[name] then later(function() return warm(device, name) end) end
         end
-        draw.glyphs, draw.nozzles = info.glyphs, info.nozzles
+        draw.glyphs, draw.nozzles, draw.cars = info.glyphs, info.nozzles, info.cars
     end
 
     later(function()
@@ -178,6 +175,7 @@ end
 jit.off(advance, true)
 jit.off(plan, true)
 jit.off(picture, true)
+jit.off(swarm, true)
 
 -------------------------------------------------------------------- вершины
 
@@ -232,6 +230,29 @@ function draw.sprite(what, x, y, w, h, angle, cell, r, g, b, a, bx, by, last, hr
         point(X, Y, qx, qy, bx or 0, by or 0, cell[1], cell[2], cell[3], cell[4], r, g, b, a,
             what, last or 0, X / 1800, Y / 780, hr or 0, hg or 0, hb or 0, ha or 0)
     end
+end
+
+-- То же для «Зимы»: what вид, from: левый верх и размер куска картинки, r..a цвет и сила, more: число для шейдера, b1..b4 ещё.
+local ALL_OF = { 0, 0, 1, 1 }
+function draw.bit(what, x, y, w, h, angle, from, r, g, b, a, more, b1, b2, b3, b4)
+    if not (a > 0.004) then return end
+    local c, s = math.cos(angle), math.sin(angle)
+    from = from or ALL_OF
+    for i = 1, 6 do
+        local qx, qy = QX[i], QY[i]
+        local px, py = (qx - 0.5) * w, (qy - 0.5) * h
+        local X, Y = x + px * c - py * s, y + px * s + py * c
+        point(X, Y, qx, qy, from[1] + from[3] * qx, from[2] + from[4] * qy, b1 or 0, b2 or 0, b3 or 0, b4 or 0, r, g, b, a,
+            what, more or 0, X * draw.partX, Y * draw.partY, 0, 0, 0, 0)
+    end
+end
+draw.partX, draw.partY = 1 / 1800, 1 / 780 -- во что переводить место для шейдера: доли приборки или экрана
+
+-- Кусок ленты между двумя столбиками: слева от y1 до y2, справа от y3 до y4. u1 и u2: где мы вдоль ленты, 0..1.
+function draw.ribbon(what, x1, y1, y2, x2, y3, y4, u1, u2, r, g, b, a, b1)
+    local function corner(x, y, u, v) point(x, y, u, v, 0, 0, b1 or 0, 0, 0, 0, r, g, b, a, what, 0, x * draw.partX, y * draw.partY, 0, 0, 0, 0) end
+    corner(x1, y1, u1, 0) corner(x2, y3, u2, 0) corner(x1, y2, u1, 1)
+    corner(x1, y2, u1, 1) corner(x2, y3, u2, 0) corner(x2, y4, u2, 1)
 end
 
 -- Буква или значок из атласа. soft: размытая (тень, свечение) с такой силой; light: прибавлять, а не класть поверх.
@@ -293,6 +314,28 @@ function draw.flush(shader)
     count = 0
 end
 
+-- Рой одним вызовом: count вещей, numbers2 числа для шейдера FLY, по четыре.
+function draw.swarm(shader, count2, numbers2)
+    local n = math.min(count2, kit.flakes)
+    if n < 1 then return end
+    local d, call = now.device, now.call
+    call.setVertex(d, set.shaders.FLY)
+    call.setPixel(d, set.shaders[shader])
+    call.setLayout(d, set.swarmLayout)
+    call.vertexConstants(d, 0, numbers2, ffi.sizeof(numbers2) / 16)
+    call.stream(d, 0, set.swarm, 0, 24)
+    if call.primitives(d, TRIANGLES, 0, n * 2) < 0 then now.failed = true end
+    call.setVertex(d, set.shaders.VS)
+    call.setLayout(d, set.layout)
+end
+
+-- Картинка на место name на этот кадр: своя по имени или чужая, например снимок машины.
+function draw.use(name, what)
+    for i, own in ipairs(ORDER) do
+        if own == name then now.call.setTexture(now.device, i - 1, type(what) == 'string' and set.textures[what] or what) end
+    end
+end
+
 local function finish()
     local n = now
     now, count = nil, 0
@@ -325,10 +368,10 @@ local function start(device)
     call.setLayout(device, set.layout)
     call.setVertex(device, set.shaders.VS)
     for i, name in ipairs(ORDER) do
-        local place = name == 'nebula' and WRAP or CLAMP
+        local across = ROUND[name] and WRAP or CLAMP
         call.setTexture(device, i - 1, set.textures[name])
-        call.sampler(device, i - 1, 1, place)
-        call.sampler(device, i - 1, 2, place)
+        call.sampler(device, i - 1, 1, across)
+        call.sampler(device, i - 1, 2, ROUND[name] == 'all' and WRAP or CLAMP)
         for filter = 5, 7 do call.sampler(device, i - 1, filter, LINEAR) end
         call.sampler(device, i - 1, 8, 0)
         call.sampler(device, i - 1, 9, 0)
@@ -358,6 +401,34 @@ function warm(device, name)
     return nil, 'later'
 end
 
+-- Нарисовать что-то своё не на экран: fn(device, call, shaders). Настройки, экран и глубина после него вернутся.
+function draw.aside(fn)
+    local device = ffi.cast('void *', getD3DDevicePtr())
+    if device == nil or method(device, DEVICE.state)(device) ~= 0 or not draw.ready or set.device ~= device then return nil, 'lost' end
+    local ok, why = start(device) ~= nil, 'later'
+    if ok then
+        if not now.moved then now.depth, now.moved = taken(now.call.getDepth(device, box)), true end
+        ok, why = pcall(fn, device, now.call, set.shaders)
+    end
+    finish()
+    return ok or nil, why
+end
+
+-- Своя картинка из готовых копий { байты, ширина, высота }, от большой к маленькой.
+function draw.picture(format, levels)
+    local device = ffi.cast('void *', getD3DDevicePtr())
+    if device == nil or method(device, DEVICE.state)(device) ~= 0 then return end
+    local object = taken(method(device, DEVICE.texture)(device, levels[1][2], levels[1][3], #levels, 0, FORMATS[format], MANAGED, box, nil))
+    if not object then return end
+    for i, level in ipairs(levels) do
+        if method(object, LOCK)(object, i - 1, locked, nil, 0) < 0 then release(object) return end
+        local row = level[2] * POINT[format]
+        for y = 0, level[3] - 1 do ffi.copy(ffi.cast('char *', locked.bits) + y * locked.pitch, level[1] + y * row, row) end
+        method(object, UNLOCK)(object, i - 1)
+    end
+    return object
+end
+
 -- Один кадр: scene(w, h) рисует. Ответ: true или nil и причина. 'lost': игра свёрнута или меняет экран, это не отказ,
 -- 'loading': ещё грузим, по шагу за кадр, 'later': сейчас нельзя, надо попробовать в другой раз.
 function draw.frame(scene)
@@ -377,6 +448,6 @@ function draw.frame(scene)
     return true
 end
 -- Вызовов немного, а чужие перехватчики внутри них могут звать Lua: такой код компилировать нельзя.
-for _, fn in ipairs { method, methods, release, taken, draw.const, draw.flush, finish, start, warm, draw.frame, draw.free } do jit.off(fn, true) end
+for _, fn in ipairs { methods, draw.const, draw.flush, draw.swarm, draw.use, finish, start, warm, draw.frame, draw.aside, draw.picture, draw.free } do jit.off(fn, true) end
 
 return draw
