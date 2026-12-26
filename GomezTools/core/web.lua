@@ -8,6 +8,7 @@ local web = {}
 local found, moonloader = pcall(require, 'moonloader')
 local status = found and type(moonloader) == 'table' and moonloader.download_status or {}
 local SAVED, OVER = status.STATUS_ENDDOWNLOADDATA or 6, status.STATUSEX_ENDDOWNLOAD or 58
+local LOADING = status.STATUS_DOWNLOADINGDATA or 5
 
 -- Ответы, которые не успели дочитать в прошлый раз: в них могут быть чужие сообщения.
 do
@@ -23,25 +24,27 @@ local count = 0
 web.active = 0 -- сколько скачиваний MoonLoader ещё не закончил
 
 -- owner: чей запрос. done(body): текст ответа или nil, если ответа нет. Приходит ровно один раз и всегда позже,
--- на одном из следующих кадров. big: ответ большой, читаем его, только когда MoonLoader закончил совсем.
-function web.get(owner, url, done, seconds, big)
+-- на одном из следующих кадров. big: ответ большой, читаем его, только когда MoonLoader закончил совсем. most: больше
+-- стольких байт не бывает, такой ответ обрываем и не читаем.
+function web.get(owner, url, done, seconds, big, most)
     if web.closed then return end
     count, web.active = count + 1, web.active + 1
     local path = ('%s\\web_%d.tmp'):format(G.store.folder, count)
-    local body, ready, over, late
+    local body, ready, over, late, huge
     -- Пока MoonLoader зовёт эту функцию, он держит свой замок: новый запрос прямо отсюда падает с «device or
     -- resource busy». Поэтому здесь только забираем ответ, а отдаём его ниже, из своего потока.
-    local ok, why = pcall(downloadUrlToFile, url, path, function(_, state)
+    local ok, why = pcall(downloadUrlToFile, url, path, function(_, state, got)
+        if most and state == LOADING and (tonumber(got) or 0) > most then huge = true end
         if not ready and (state == SAVED and not big or state == OVER) then
-            body = U.fs.read(path)
-            if body == '' then body = nil end
+            body = not huge and U.fs.read(path) or nil
+            if body == '' or body and most and #body > most then body = nil end
             ready = body ~= nil or state == OVER
         end
         if state == OVER and not over then
             over, web.active = true, web.active - 1
             os.remove(path)
         end
-        if late or web.closed then return false end -- ответ больше не нужен: false обрывает скачивание
+        if late or huge or web.closed then return false end -- ответ больше не нужен: false обрывает скачивание
     end)
     if not ok then
         ready, web.active = true, web.active - 1

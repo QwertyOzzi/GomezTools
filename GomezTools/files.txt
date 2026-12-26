@@ -61,7 +61,9 @@ GomezTools/gov/init.lua
 GomezTools/gov/kf.lua
 GomezTools/gov/page.lua
 GomezTools/hud/ArizonaHUD.lua
+GomezTools/hud/carbase.lua
 GomezTools/hud/cars.lua
+GomezTools/hud/cars.txt
 GomezTools/hud/cars_page.lua
 GomezTools/hud/carshot.lua
 GomezTools/hud/cef/cosmo.js

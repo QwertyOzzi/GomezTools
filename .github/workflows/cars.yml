@@ -1,0 +1,27 @@
+# Проверяет заявки «Машины: ...» и отвечает в них, что подошло. Менять файлы не может: у него нет такого права.
+# Текст заявки сюда попадает только файлом события, в команды он не подставляется.
+name: Заявки с машинами
+on:
+  issues:
+    types: [opened, edited]
+permissions: {}
+concurrency:
+  group: cars-${{ github.event.issue.number }}
+  cancel-in-progress: true
+jobs:
+  check:
+    if: startsWith(github.event.issue.title, 'Машины')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    permissions:
+      issues: write
+    steps:
+      - name: Проверить строки
+        run: |
+          git clone --quiet --depth 1 --branch cars "https://github.com/$GITHUB_REPOSITORY.git" base
+          python3 -I base/check.py issue "$GITHUB_EVENT_PATH" base/base.txt > answer.md
+      - name: Ответить в заявке
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: gh issue comment "$ISSUE" --repo "$GITHUB_REPOSITORY" --body-file answer.md --edit-last --create-if-none

@@ -12,6 +12,7 @@ local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true,
     speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo или winter, см. cosmo.lua
     winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} } }) -- shooting, tested и skip: съёмка машины
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
+hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
 local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос» и «Зима»
 hud.cosmo = cosmo
@@ -607,6 +608,11 @@ end
 
 local farewell -- что осталось отправить на страницу после выключения
 
+local function carBook(now)
+    hud.carbase.tick(now)
+    hud.cars.tick(now)
+end
+
 function hud.tick(now)
     local r = run
     if not r then return end
@@ -625,7 +631,7 @@ function hud.tick(now)
     if cfg.banner.hide and cfg.banner.view ~= 'hud' and sampIsChatInputActive() then hud.hold('chat') end
     keepLive(r, now)
     if not hud.carsBroken then -- без книжки машин HUD обойдётся, поэтому её ошибка его не роняет
-        local ok, why = pcall(hud.cars.tick, now)
+        local ok, why = pcall(carBook, now)
         if not ok then
             hud.carsBroken, hud.cars.now = true, nil
             U.log('книжка машин: ' .. tostring(why))

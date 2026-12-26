@@ -28,7 +28,8 @@ local function server(one) return one.server:sub(1, 1) == '?' and 'сервер 
 local function dot(x, y, r, color, alpha) ui.list():AddCircleFilled(Vec2(x, y), r, ui.c(color, ui.dim(alpha)), 20) end
 local function right(x, y, text, color, font) ui.text(x - ui.measure(text, font), y, text, color, font) end
 local function over(x, y, w, h) -- мышь в этом месте страницы
-    if not raw.IsWindowHovered() then return false end
+    -- кнопку уже держат: окно всё равно под мышью, иначе она пропала бы, не дождавшись отпускания
+    if not raw.IsWindowHovered(raw.HoveredFlags.AllowWhenBlockedByActiveItem) then return false end
     local mouse = raw.GetIO().MousePos
     return mouse.x >= x and mouse.x < x + w and mouse.y >= y and mouse.y < y + h
 end

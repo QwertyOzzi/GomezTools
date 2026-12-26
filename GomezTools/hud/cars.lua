@@ -4,6 +4,7 @@
 -- это предел. Читаем только то, что игра и так знает о твоей машине, серверу ничего не шлём.
 local G, hud = ...
 local U = G.util
+local base = hud.carbase -- общая база с GitHub: названия и пределы для начала
 local max, min, floor, ceil = math.max, math.min, math.floor, math.ceil
 
 local cars = {}
@@ -46,7 +47,8 @@ local function nameOf(model)
     return text ~= '' and not text:find('%c') and not text:lower():find('missing') and U.cut(text, 24) or nil
 end
 
-function cars.title(one) return one.title or one.name or 'ID ' .. one.model end
+local function usual(one) return base.about(one.model).name or one.name end -- название, пока ты не дал своё
+function cars.title(one) return one.title or usual(one) or 'ID ' .. one.model end
 
 -- Запись об этой машине. Второе: такая же модель, у которой можно взять числа для начала.
 local function find(model, plate)
@@ -75,6 +77,12 @@ local function add(model, plate)
     own = { model = model, plate = plate, name = nameOf(model), top = same and same.top, sure = false, seen = 0, hp = 0, used = os.time() }
     table.insert(book.list, own)
     return own
+end
+
+-- Предела ещё нет, а в общей базе он есть: начинаем с него и проверим на ходу. Уже ехал быстрее: база не поможет.
+local function begin(one)
+    local top = not one.top and base.top(one.model)
+    if top and top >= (one.seen or 0) then one.top, one.sure = top, false end
 end
 
 ---------------------------------------------------------------------- поездка
@@ -159,7 +167,10 @@ function cars.tick(now)
             ride.one = own or add(model, plate)
             ride.one.plate = ride.one.plate or plate
             ride.one.used = os.time()
+        elseif not same then
+            ride.hint = { model = model, seen = 0 }
         end
+        begin(ride.one or ride.hint)
     end
     sample(car, dt, speed)
     local one = ride.one
@@ -167,7 +178,7 @@ function cars.tick(now)
     local top, known = scale(one or ride.hint)
     if not known and speed * 1.02 > top then top = ceil(speed * 1.06 / 20) * 20 end
     local mine = cars.now or {}
-    mine.top, mine.known, mine.hp, mine.one, mine.model = top, known, one and one.hp or 0, one, model
+    mine.top, mine.known, mine.hp, mine.one, mine.model, mine.speed = top, known, one and one.hp or 0, one, model, speed
     cars.now = mine
 end
 
@@ -197,7 +208,7 @@ end
 
 function cars.rename(one, title)
     title = U.trim(title)
-    one.title = title ~= '' and title ~= one.name and title or nil
+    one.title = title ~= '' and title ~= usual(one) and title or nil
     G.store.save()
 end
 
