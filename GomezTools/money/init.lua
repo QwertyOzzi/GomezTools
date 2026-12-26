@@ -7,11 +7,14 @@
 -- Банк виден только по чату: переводы, банковский чек раз в полчаса и окно статистики.
 local G = ...
 local U, E, account, lines = G.util, G.events, G.account, G.lines
-local floor, abs, max = math.floor, math.abs, math.max
+local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 
+-- count: что считать, 'all' каждую перемену денег на руках или 'earn' только заработок, см. stats.lua.
 -- goal: цель на день и save: накопить, обе в миллионах. taught: чему научили кнопкой «Назвать».
-local cfg = G.store.section('money', { bank = true, own = true, small = 1000, hud = 'net', goal = 0, save = 0,
-    report = true, reported = '', keep = 'year', taught = {}, imported = false })
+-- check: сумма в банковском чеке уже вместе с прибавкой ('after') или ещё без неё ('before'), узнаём сами.
+local cfg = G.store.section('money', { count = 'all', own = true, small = 1000, hud = 'net', goal = 0, save = 0,
+    report = true, reported = '', keep = 'year', taught = {}, imported = false, check = '' })
+cfg.bank = nil -- настройка из 1.11, вместо неё count
 local M = { cfg = cfg, title = 'Заработок', about = 'Журнал денег: откуда пришли, куда ушли и сколько в час', interval = 0.1 }
 
 M.names = G.load('money/words') -- виды операций и разбор строк
@@ -25,10 +28,11 @@ local AGAIN = 120  -- сек: такая же операция подряд пи
 local ZERO = 10    -- сек: ноль сразу после входа может быть временным
 local DAYS = { quarter = 92, year = 366 }
 
-local cur          -- { book, fresh, zero } кто сейчас в игре. fresh: первой суммы после входа ещё не было
+local cur          -- { book, fresh, zero, since } кто сейчас в игре. fresh: первой суммы после входа ещё не было, since: когда был до этого
 local early        -- сумма, которая пришла раньше, чем стало известно, кто в игре
 local pending = {} -- перемены, которые ждут объяснения
 local heard = {}   -- последние строки сервера
+local missed = {}  -- строки про твои деньги, а на руках ничего не поменялось: видимо, платил со счёта
 local seq = 0      -- порядковый номер события: когда игра спала, время у всех одно, а порядок верный
 
 function M.current() return cur and cur.book end
@@ -71,6 +75,14 @@ local check -- банковский чек, который сейчас чита
 local shown -- что сейчас написано в HUD
 local function refresh() shown = nil end
 
+-- Сколько лежит на счёте, помним сами: сервер говорит это только в банковском чеке и в статистике. Ушло больше, чем мы
+-- знали, значит знали неточно (known), и до следующего чека разницу не считаем.
+local function pocket(one, place, sum)
+    if not one[place] then return end
+    if one[place] + sum < 0 then one.known = nil end
+    one[place] = max(0, one[place] + sum)
+end
+
 -- Операция понятна: в журнал. Мелочь и повторы не плодят строк, а складываются с такой же.
 local function commit(op)
     local one, now = op.book, op.t
@@ -81,14 +93,13 @@ local function commit(op)
     if op.who and mine(op.who) then op.own = true end
     op.who = nil
 
-    -- куда делись наличные, если их унесли в банк
+    -- откуда сняли и куда положили
     if op.kind == 'bank' and not op.acc and op.near then
-        local low = U.lower(op.near)
-        local place = low:find('депозит', 1, true) and 'deposit' or low:find('личн', 1, true) and 'personal' or 'bank'
-        if one[place] then one[place] = max(0, one[place] - op.sum) end
-    elseif op.acc and one.bank and op.kind ~= 'payday' then
-        one.bank = max(0, one.bank + op.sum)
+        pocket(one, select(3, words.bank(op.near, op.sum)), -op.sum)
+    elseif op.acc and op.kind ~= 'payday' and not op.found then
+        pocket(one, op.place or 'bank', op.sum)
     end
+    op.place, op.found = nil, nil
 
     local tiny = abs(op.sum) < cfg.small and op.kind ~= 'away'
     local same = op.kind ~= 'away' and book.recent(one, now - (tiny and 3600 or AGAIN), function(old)
@@ -143,6 +154,8 @@ end
 
 local function short(text) return U.cut(words.bare(text), 110) end
 
+local newOp
+
 -- Объяснить операцию строкой. exact: сумма в ней та же самая.
 local function explain(op, line, exact)
     use(line)
@@ -156,8 +169,16 @@ local function explain(op, line, exact)
     local kind, title = words.guess(line.text)
     if kind and (exact or #sumsOf(line) == 0 and words.mine(line.text)) then -- другая сумма в строке: она не про это
         op.kind, op.title, op.detail = kind, title or words.kind(kind).name, op.near
+    elseif exact then
+        op.detail = op.near -- строка про эти самые деньги, просто такого вида у нас нет: «Вам начислено $9.151»
     end
+    if op.kind ~= 'bank' or op.acc then return commit(op) end
+    local name, fee, place = words.bank(line.text, op.sum)
+    op.title = name
     commit(op)
+    if fee and exact then -- на руки пришло всё, значит комиссию взяли с самого счёта
+        commit(newOp(-fee, { kind = 'tax', title = 'Комиссия банка', detail = U.lower(name), acc = true, place = place }))
+    end
 end
 
 -- Одна сумма на несколько строк сразу: сервер прислал итог после трёх продаж подряд.
@@ -184,6 +205,32 @@ local function split(op)
     end
 end
 
+-- Награда и надбавка к ней: две суммы, а деньги пришли одной. Складываем только то, что сошлось до доллара.
+local function together(op)
+    local sum = abs(op.sum)
+    for _, src in ipairs { 'samp', 'chat' } do
+        local list = {}
+        for _, line in ipairs(heard) do
+            if line.src == src and not line.used and not line.found and (abs(line.at - op.at) <= NEAR and not op.slept or abs(line.seq - op.seq) <= 3)
+                and not words.noise(line.text) then
+                if words.mine(line.text) and words.bonus(line.text, sum) then return explain(op, line, true) or true end
+                for _, one in ipairs(sumsOf(line)) do list[#list + 1] = { line = line, value = one.value } end
+            end
+        end
+        for i = 1, #list do
+            for j = i + 1, #list do
+                local a, b = list[i].line, list[j].line
+                if list[i].value + list[j].value == sum and (words.mine(a.text) or words.mine(b.text)) then
+                    use(b)
+                    explain(op, words.guess(a.text) and a or words.guess(b.text) and b or a, true)
+                    use(a)
+                    return true
+                end
+            end
+        end
+    end
+end
+
 -- Из суммы в строке могли ещё вычесть комиссию.
 local function afterFee(op, line)
     local found = line.found
@@ -192,9 +239,9 @@ local function afterFee(op, line)
     return part <= 1 and part >= 0.8 and U.lower(line.text):find('комисси', 1, true) ~= nil
 end
 
--- Точной суммы никто не назвал: берём ближнюю строку сервера.
+-- Точной суммы никто не назвал: берём ближнюю строку сервера. Непохожа на причину: пишем в «Другое».
 local function settle(op)
-    if split(op) then return end
+    if split(op) or together(op) then return end
     local best, bestScore
     for _, line in ipairs(heard) do
         local far, apart = abs(line.at - op.at), abs(line.seq - op.seq)
@@ -208,14 +255,15 @@ local function settle(op)
             elseif sums and not own then
                 score = score + 10
             end
-            if (own or sums) and (not best or score < bestScore) then best, bestScore = line, score end
+            local fair = sums or words.tells(line.text, op.sum) -- отказ или трата, а деньги пришли: строка не про них
+            if (own or sums) and fair and (not best or score < bestScore) then best, bestScore = line, score end
         end
     end
     if best then explain(op, best) else commit(op) end
 end
 
-local function newOp(sum, fields)
-    local op = { book = cur.book, t = os.time(), at = os.clock(), seq = seq, sum = sum, kind = 'other', title = 'Не узнал, за что', detail = '',
+function newOp(sum, fields)
+    local op = { book = cur.book, t = os.time(), at = os.clock(), seq = seq, sum = sum, kind = 'other', title = 'Другое', detail = '',
         slept = lines.slept() or nil }
     for name, value in pairs(fields or {}) do op[name] = value end
     return op
@@ -237,13 +285,13 @@ end
 
 -- Первая сумма после входа: сравниваем с той, что была в прошлый раз.
 local function baseline(value)
-    local one = cur.book
+    local one, since = cur.book, cur.since
     local before = one.cash
     cur.fresh, cur.zero = nil, nil
     one.cash = value
     if before and before ~= value then
         commit(newOp(value - before, { kind = 'away', title = 'Без тулса', cash = value,
-            detail = one.last and one.last.at and ('с %s'):format(os.date('%d.%m %H:%M', one.last.at)) or 'пока тебя не было' }))
+            detail = since and ('изменилось с %s'):format(os.date('%d.%m %H:%M', since)) or 'изменилось, пока тебя не было' }))
     end
     book.touch(one)
     refresh()
@@ -296,22 +344,93 @@ local function aside(line)
 end
 
 -- Банковский чек: зарплата, депозит и сколько всего. Строки идут подряд, ждём, пока кончатся.
+local unseen
 local function payday()
     local one = check
     check = nil
     if not cur or not one then return end
-    if one.bank then cur.book.bank = one.bank end
-    if one.deposit then cur.book.deposit = one.deposit end
+    if one.paid then one.bankPlus = nil else one.bankPlus = one.bankPlus or one.salary end -- выдали наличными: операция уже есть
+    local salary, interest = one.bankPlus or 0, one.depositPlus or 0
+    if salary + interest > 0 then
+        local parts = {}
+        if salary > 0 then parts[#parts + 1] = 'зарплата ' .. money(salary, cur.book.vc) end
+        if interest > 0 then parts[#parts + 1] = 'депозит ' .. money(interest, cur.book.vc) end
+        commit(newOp(salary + interest, { kind = 'payday', title = 'PayDay', detail = table.concat(parts, ', '), acc = true }))
+    end
+    unseen(one)
     cur.book.seen = os.time()
     book.touch(cur.book)
     refresh()
-    local salary, interest = one.bankPlus or one.salary or 0, one.depositPlus or 0
-    if one.paid then salary = 0 end -- её выдали наличными, операция уже есть
-    if salary + interest <= 0 then return end
-    local parts = {}
-    if salary > 0 then parts[#parts + 1] = 'зарплата ' .. money(salary, cur.book.vc) end
-    if interest > 0 then parts[#parts + 1] = 'депозит ' .. money(interest, cur.book.vc) end
-    commit(newOp(salary + interest, { kind = 'payday', title = 'PayDay', detail = table.concat(parts, ', '), acc = true }))
+end
+
+-- Строка с суммой так и не пригодилась.
+function M.miss(line)
+    if line.used or line.missed or line.twin and line.twin.missed then return end
+    if #sumsOf(line) == 0 or words.noise(line.text) or not (line.found or words.mine(line.text)) then return end
+    line.missed = true
+    missed[#missed + 1] = line
+    if #missed > 12 then table.remove(missed, 1) end
+end
+
+-- Какие из этих строк вместе дают ровно столько, на сколько изменился счёт: { { строка, сумма со знаком }, ... } или nil.
+-- Сначала пробуем одну, потом две и так до четырёх.
+local function paid(list, extra)
+    local options = {}
+    for i = #list, 1, -1 do
+        local found = list[i].found
+        local sum = found and found.amount and found.amount * found.sign or not found and sumsOf(list[i])[1].value * (extra > 0 and 1 or -1)
+        if sum then options[#options + 1] = { list[i], sum } end
+    end
+    local function find(from, left, need)
+        for i = from, #options do
+            if left == 1 then
+                if options[i][2] == need then return { options[i] } end
+            else
+                local rest = find(i + 1, left - 1, need - options[i][2])
+                if rest then table.insert(rest, 1, options[i]) return rest end
+            end
+        end
+    end
+    for size = 1, min(4, #options) do
+        local set = find(1, size, extra)
+        if set then return set end
+    end
+end
+
+-- Сервер назвал, сколько на счёте. Разошлось с тем, что насчитали мы: налог списали сами, перевёл с телефона. В чате об
+-- этом не было, но в журнале быть должно.
+-- one: { bank, deposit } и прибавка bankPlus, depositPlus, если это чек. Вошла ли она уже в сумму, заранее не известно:
+-- смотрим, что сойдётся до доллара, а пока не сошлось, ничего не выдумываем. late: прибавка прошлого чека под вопросом.
+function unseen(one)
+    local mine = cur.book
+    local plus, late = (one.bankPlus or 0) + (one.depositPlus or 0), mine.late or 0
+    local before = mine.known and (mine.bank or 0) + (mine.deposit or 0)
+    if not one.bank then
+        mine.deposit, mine.known = one.deposit or mine.deposit, nil
+        return
+    end
+    mine.bank, mine.deposit = one.bank, one.deposit or mine.deposit
+    local extra = before and mine.bank + (mine.deposit or 0) - before
+    for _, line in ipairs(heard) do M.miss(line) end
+    local lines = missed
+    missed = {}
+    if extra and cfg.check == '' and plus ~= late then
+        cfg.check = extra == plus and 'after' or extra == late and 'before' or ''
+    end
+    if extra then extra = extra - (cfg.check == 'before' and late or plus) end
+    mine.late = nil
+    if cfg.check == 'before' then -- прибавка ляжет на счёт сразу после чека
+        mine.bank = mine.bank + (one.bankPlus or 0)
+        if one.depositPlus then mine.deposit = (mine.deposit or 0) + one.depositPlus end
+    elseif cfg.check == '' and plus > 0 then
+        mine.late = plus
+    end
+    mine.known = true
+    if extra and extra ~= 0 and cfg.check ~= '' then
+        local why = paid(lines, extra)
+        for _, one in ipairs(why or {}) do explain(newOp(one[2], { acc = true, found = true }), one[1], true) end
+        if not why then commit(newOp(extra, { detail = 'изменился счёт в банке, в чате причины нет', acc = true, found = true })) end
+    end
 end
 
 local function bankLine(line)
@@ -338,7 +457,7 @@ local function hear(text, src)
     seq = seq + 1
     local now = os.clock()
     local line = { seq = seq, at = now, text = text, src = src, key = lines.key(text) }
-    while heard[1] and (now - heard[1].at > HOLD or #heard >= 60) do table.remove(heard, 1) end
+    while heard[1] and (now - heard[1].at > HOLD or #heard >= 60) do M.miss(table.remove(heard, 1)) end
     heard[#heard + 1] = line
     pair(line)
     if not text:find('%d') then return end
@@ -367,7 +486,9 @@ E.samp('money', 'onShowDialog', function(_, _, _, _, _, text)
     local clean = lines.clean(text:gsub('\t', ' '):gsub('\n', '\1')):gsub('\1', '\n')
     local found = clean:find('в банке', 1, true) and words.stats(clean, cur.book.vc)
     if not found or not found.bank then return end
-    cur.book.bank, cur.book.deposit, cur.book.personal = found.bank, found.deposit or cur.book.deposit, found.personal
+    if not found.deposit and (cur.book.deposit or 0) > 0 then cur.book.known = nil end -- строки про депозит нет: сравнивать не с чем
+    unseen(found)
+    cur.book.personal = found.personal
     cur.book.seen = os.time()
     book.touch(cur.book)
 end)
@@ -381,7 +502,7 @@ local function open(nick, server)
     local last, now = one.last, os.time()
     -- скрипт перезагрузили посреди игры: сервер сумму заново не пришлёт, но мы её помним
     local reloaded = first and last and abs((last.boot or 0) - boot()) <= 3 and now - (last.at or 0) < 1800
-    cur = { book = one, fresh = not (reloaded and one.cash) or nil }
+    cur = { book = one, fresh = not (reloaded and one.cash) or nil, since = last and last.at }
     if not reloaded then one.login = { at = now, boot = boot() } end
     if early then
         local value = early
@@ -399,21 +520,22 @@ local function close()
     if cur.fresh and cur.zero then baseline(0) end
     cur.book.last = { at = os.time(), boot = boot() }
     cur.book.dirty = true
-    cur, early, heard = nil, nil, {}
+    cur, early, heard, missed = nil, nil, {}, {}
     refresh()
 end
 
 account.on('money', 'leave', close)
 account.on('money', 'spawn', function() spawned = os.clock() end)
 
--- «Считать» и «Не считать». Банк, переводы себе и «Без тулса» не считаются сами по себе: чтобы посчитать, меняем вид.
+-- «Считать» и «Не считать». Когда считаем только заработок, банк, переводы себе и «Без тулса» в него не идут сами по
+-- себе: чтобы посчитать, меняем вид.
 function M.setCounted(one, op, on)
-    if not on then
-        book.change(one, op, { skip = true })
-    else
-        local own = op.kind == 'away' or op.kind == 'bank' and cfg.bank
-        book.change(one, op, { skip = false, own = false, kind = own and 'other' or op.kind, named = own or op.named })
+    local fields = { skip = not on }
+    if on and cfg.count == 'earn' then
+        fields.own = false
+        if op.kind == 'away' or op.kind == 'bank' then fields.kind, fields.named = 'other', true end
     end
+    book.change(one, op, fields)
     refresh()
 end
 
@@ -473,6 +595,7 @@ function M.line()
     local day, waiting, income = stats.period(one, 'day'), 0, 0
     for _, op in ipairs(pending) do waiting, income = waiting + op.sum, income + max(op.sum, 0) end -- причину ещё ищем, а сумму уже видно
     if cfg.hud == 'in' then return day.income + income, 'доход:' end
+    if cfg.hud == 'earn' then return day.earned, 'чистыми:' end -- вдруг это банк: ждём причину
     if cfg.hud == 'hour' then return day.hourly and floor(day.hourly) or 0, 'в час:' end
     return day.net + waiting, 'total:'
 end
@@ -489,6 +612,20 @@ local function show(now)
 end
 
 ---------------------------------------------------------------------- перенос старого
+
+-- Записи из 1.11: «Не узнал, за что» теперь «Другое», а строка без суммы, которая не про деньги, причиной не считается.
+function book.fix(op)
+    local kind, title, detail, near = op.kind, op.title, op.detail, op.near
+    if title == 'Не узнал, за что' then op.title = 'Другое' end
+    op.detail = detail:gsub('^|%s*', '')
+    op.near = near and near:gsub('^|%s*', '')
+    if not op.named and op.near and op.kind == 'other' and op.detail == '' and fits(op, { text = op.near }) then op.detail = op.near end
+    if not op.named and op.kind ~= 'other' and op.detail ~= '' and op.detail == op.near and #words.amounts(op.detail) == 0 and not words.tells(op.detail, op.sum) then
+        op.kind, op.title, op.detail, op.near = 'other', 'Другое', '', nil
+    end
+    if op.kind == 'bank' and op.title == 'Банк' and op.near and not op.acc then op.title = (words.bank(op.near, op.sum)) end
+    return op.kind ~= kind or op.title ~= title or op.detail ~= detail or op.near ~= near
+end
 
 -- Сервер старого профиля. Верить надо его имени gilbert_gomez_addams: в поле server бывает и «Server», и чужой.
 local function slug(text) return (U.lower(text):gsub('[^%w]+', '_')) end
@@ -557,7 +694,7 @@ function M.short(value) -- 497908630 -> 498 кк
     elseif a >= 1e4 then text = ('%.0f к'):format(a / 1e3)
     else text = U.dots(floor(a + 0.5)) end
     if a >= 1e4 then text = text:gsub('%.', ',') end
-    return (value < 0 and '−' or '') .. text
+    return (value < 0 and '-' or '') .. text
 end
 
 local function reportText(day)
@@ -570,6 +707,8 @@ local function reportText(day)
                 text = text or { ('<b>Итог дня, %s</b>'):format(stats.dayShort(day)) }
                 text[#text + 1] = ('\n<b>%s%s</b>  %s, %s'):format(M.sum(r.net):gsub('%$$', ''), tail, bot.html(one.nick), bot.html(one.server))
                 text[#text + 1] = ('пришло %s, ушло %s'):format(U.dots(r.income) .. tail, U.dots(r.spent) .. tail)
+                if r.aside ~= 0 then text[#text + 1] = ('на счёт в банке %s'):format(M.sum(r.aside):gsub('%$$', '') .. tail) end
+                if r.earned ~= r.net then text[#text + 1] = ('заработал %s, без своих денег из банка'):format(M.sum(r.earned):gsub('%$$', '') .. tail) end
                 if r.hourly then text[#text + 1] = ('играл %s, в час %s'):format(hoursText(r.played), M.short(r.hourly)) end
                 if r.from[1] then text[#text + 1] = ('больше всего: %s, %s'):format(words.kind(r.from[1][1]).name, M.short(r.from[1][2])) end
                 local all, inside = book.wealth(one)
@@ -612,7 +751,7 @@ function M.export(one, list, name)
         local op = list[i]
         rows[#rows + 1] = table.concat({ os.date('%d.%m.%Y', op.t), os.date('%H:%M', op.t), ('%.0f'):format(op.sum), one.vc and 'VC$' or 'SA$',
             cell(words.kind(op.kind).name), cell(op.title), cell(op.detail ~= '' and op.detail or op.near), op.cash and ('%.0f'):format(op.cash) or '',
-            op.n or 1, stats.countedOp(op) and 'да' or 'нет' }, ';')
+            op.n or 1, stats.countedOp(op) and 'да' or stats.asideOp(op) and 'на счёт' or 'нет' }, ';')
     end
     local folder = G.win.downloads()
     local path = ('%s\\GomezTools %s %s.csv'):format(folder, one.nick, name)
@@ -670,8 +809,8 @@ function M.say()
     local one = M.current()
     if not one then return G.chat.say('данные появятся, когда войдёшь в игру.', 'Заработок', 'info') end
     local r = stats.period(one, 'day')
-    G.chat.say(('сегодня {FFFFFF}%s{B0B6C0}, пришло %s, ушло %s%s'):format(M.sum(r.net, one.vc), money(r.income, one.vc), money(r.spent, one.vc),
-        r.hourly and ', в час ' .. M.short(r.hourly) or ''), 'Заработок', 'info')
+    G.chat.say(('сегодня {FFFFFF}%s{B0B6C0}, пришло %s, ушло %s%s%s'):format(M.sum(r.net, one.vc), money(r.income, one.vc), money(r.spent, one.vc),
+        r.earned ~= r.net and ', заработал ' .. M.sum(r.earned, one.vc) or '', r.hourly and ', в час ' .. M.short(r.hourly) or ''), 'Заработок', 'info')
 end
 
 function M.sayReset()

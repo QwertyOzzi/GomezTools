@@ -1,4 +1,4 @@
-# 1.11
+# 1.11.1
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md

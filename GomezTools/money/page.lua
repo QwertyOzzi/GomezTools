@@ -72,8 +72,13 @@ local function drawTop(one, result)
     end
     ui.text(x, y + 17 * S, signed(result.net, one.vc), 'text', 'big')
     local at = x
-    for _, part in ipairs { { 'пришло ', 'text2' }, { signed(result.income, one.vc), result.income > 0 and GREEN or 'text2' },
-        { '     ушло ', 'text2' }, { signed(-result.spent, one.vc), result.spent > 0 and RED or 'text2' } } do
+    local parts = { { 'пришло ', 'text2' }, { signed(result.income, one.vc), result.income > 0 and GREEN or 'text2' },
+        { '     ушло ', 'text2' }, { signed(-result.spent, one.vc), result.spent > 0 and RED or 'text2' } }
+    if result.aside ~= 0 then -- мимо рук: в итоге появится, когда снимешь
+        parts[#parts + 1] = { result.aside > 0 and '     на счёт ' or '     со счёта ', 'text2' }
+        parts[#parts + 1] = { signed(result.aside, one.vc), 'text' }
+    end
+    for _, part in ipairs(parts) do
         ui.text(at, y + 52 * S, part[1], part[2], 'small')
         at = at + ui.measure(part[1], 'small')
     end
@@ -81,9 +86,12 @@ local function drawTop(one, result)
     -- справа: цель дня и заработок в час
     local wide, daily = 220 * S, view.period == 'day' or view.period == 'login'
     local hourly = result.hourly and M.short(result.hourly) .. (one.vc and ' VC$' or '') .. ' в час'
+    if result.earned ~= result.net then -- в итоге есть и свои деньги из банка, поэтому заработок пишем отдельно
+        hourly = ('%s %s%s'):format(result.earned < 0 and 'в минусе на' or 'заработал', M.short(abs(result.earned)), hourly and ', ' .. hourly or '')
+    end
     local time = result.played >= 60 and 'играно ' .. hoursText(result.played) or nil
     if daily and view.period == 'day' and cfg.goal > 0 and not one.vc then
-        local part = max(0, result.net / (cfg.goal * 1e6))
+        local part = max(0, result.earned / (cfg.goal * 1e6))
         right(x + w, y, 'Цель на день ' .. M.short(cfg.goal * 1e6), 'text2', 'small')
         ui.text(x + w - wide, y, ('%d%%'):format(floor(part * 100)), part >= 1 and GREEN or 'text', 'small')
         ui.box(x + w - wide, y + 20 * S, wide, 4 * S, 'line', 1, 2)
@@ -105,7 +113,7 @@ end
 local function mark(value)
     local a = abs(value)
     local text = a >= 1e9 and ('%g ккк'):format(a / 1e9) or a >= 1e6 and ('%g кк'):format(a / 1e6) or a >= 1e3 and ('%g к'):format(a / 1e3) or ('%g'):format(a)
-    return (value < 0 and '−' or '') .. text:gsub('%.', ',')
+    return (value < 0 and '-' or '') .. text:gsub('%.', ',')
 end
 
 -- Столбики: пришло вверх, ушло вниз, масштаб один.
@@ -185,7 +193,8 @@ end
 local filter = { text = '', kind = 'all', way = 'all' } -- что показывать в журнале
 local MOST = 6
 
-local function drawKinds(title, list, color, way, vc)
+-- list: из чего сложился итог, aside: то же про деньги, которые прошли мимо рук, сразу на счёт или со счёта.
+local function drawKinds(title, list, color, way, vc, aside)
     return function(w)
         local S = ui.S
         local x, y = ui.place()
@@ -196,7 +205,11 @@ local function drawKinds(title, list, color, way, vc)
             all = all + item[2]
             if i >= MOST and #list > MOST then rest[2] = rest[2] + item[2] end
         end
-        if #list == 0 then ui.note('Пока ничего', 'text3') end
+        if #list + #aside == 0 then ui.note('Пока ничего', 'text3') end
+        local function open(kind)
+            filter.text, filter.kind, filter.way = '', names.byId[kind] and kind or 'all', way
+            G.menu.page.money = 'journal'
+        end
         for i = 1, min(#list, MOST) do
             local item = i == MOST and #list > MOST and rest or list[i]
             local kind = names.byId[item[1]] or { name = ('Остальное, %d %s'):format(#list - MOST + 1, U.plural(#list - MOST + 1, 'вид', 'вида', 'видов')), color = 0x6F747E }
@@ -213,10 +226,20 @@ local function drawKinds(title, list, color, way, vc)
             ui.box(x + 18 * S, y + 21 * S, w - 18 * S, 3 * S, 'line', 1, 2)
             ui.box(x + 18 * S, y + 21 * S, max(3 * S, (w - 18 * S) * item[2] / max(list[1][2], rest[2]) * ui.arrive(0.45)), 3 * S, color, 0.9, 2)
             ui.finish(x, y, w, 32 * S)
-            if pressed then
-                filter.text, filter.kind, filter.way = '', names.byId[item[1]] and item[1] or 'all', way
-                G.menu.page.money = 'journal'
-            end
+            if pressed then open(item[1]) end
+        end
+        for i = 1, min(#aside, MOST) do
+            x, y = ui.place()
+            local id, kind = '##aside' .. way .. i, names.kind(aside[i][1])
+            local pressed, hovered = ui.zone(id, x - 6 * S, y - 3 * S, w + 12 * S, 25 * S)
+            local hot = ui.hot(id, hovered)
+            if hot > 0 then ui.box(x - 6 * S, y - 3 * S, w + 12 * S, 25 * S, 'surface', hot) end
+            ui.list():AddCircle(Vec2(x + 4 * S, y + 10 * S), 3.5 * S, ui.c(kind.color, ui.dim(1)), 20, 1.4 * S)
+            ui.text(x + 18 * S, y + 1 * S, kind.name, 'text')
+            ui.text(x + 18 * S + ui.measure(kind.name) + 8 * S, y + 3 * S, way == 'in' and 'сразу на счёт' or 'со счёта', 'text3', 'small')
+            right(x + w, y + 2 * S, money(aside[i][2], vc), 'text2', 'mono')
+            ui.finish(x, y, w, 26 * S)
+            if pressed then open(aside[i][1]) end
         end
     end
 end
@@ -253,8 +276,8 @@ local function drawFacts(one, result)
     ui.columns(gap, {
         { cell, fact('Всего денег', M.short(all) .. tail, inside > 0 and 'из них в банке ' .. M.short(inside) or one.bank and 'в банке пусто' or 'банк узнаю с PayDay') },
         { cell, fact(BEST[view.period], bestText, bestHint) },
-        { cell, fact('В среднем за день', M.short(pace) .. tail, count > 1 and ('за последние %d %s'):format(count, U.plural(count, 'день', 'дня', 'дней')) or 'пока за один день') },
-        { cell, fact('Рекорд дня', sum and money(sum, one.vc) or '–', record and stats.dayName(record) or 'ещё не было') },
+        { cell, fact('Заработок за день', M.short(pace) .. tail, count > 1 and ('в среднем за %d %s'):format(count, U.plural(count, 'день', 'дня', 'дней')) or 'пока за один день') },
+        { cell, fact('Рекорд заработка', sum and money(sum, one.vc) or '–', record and stats.dayName(record) or 'ещё не было') },
     })
 end
 
@@ -277,7 +300,8 @@ local function drawSummary()
     drawChart(one, result)
     ui.gap(8)
     local gap = 32 * S
-    ui.columns(gap, { { (w - gap) / 2, drawKinds('Откуда деньги', result.from, GREEN, 'in', one.vc) }, { (w - gap) / 2, drawKinds('Куда ушли', result.into, RED, 'out', one.vc) } })
+    ui.columns(gap, { { (w - gap) / 2, drawKinds('Откуда деньги', result.from, GREEN, 'in', one.vc, result.fromAside) },
+        { (w - gap) / 2, drawKinds('Куда ушли', result.into, RED, 'out', one.vc, result.intoAside) } })
     ui.gap(6)
     drawFacts(one, result)
 end
@@ -319,7 +343,7 @@ end
 -- Строки журнала: заголовки дней и операции под ними. Готовые держим, пока ничего не поменялось.
 local rows, rowsId = {}, nil
 local function build(one)
-    local id = table.concat({ one.key, book.version, filter.text, filter.kind, filter.way, limit, tostring(cfg.bank), tostring(cfg.own) }, '\1')
+    local id = table.concat({ one.key, book.version, filter.text, filter.kind, filter.way, limit, cfg.count, tostring(cfg.own) }, '\1')
     if id == rowsId then return rows end
     rowsId = id
     local list, more = pick(one, limit)
@@ -330,12 +354,12 @@ local function build(one)
     for _, op in ipairs(list) do
         local day = book.day(op.t)
         if not head or head.day ~= day then
-            head = { day = day, count = 0, sum = 0 }
+            head = { day = day, count = 0, sum = 0, aside = 0 }
             seen[day] = true
             rows[#rows + 1] = head
         end
         head.count = head.count + (op.n or 1)
-        if stats.countedOp(op) then head.sum = head.sum + op.sum end
+        if stats.countedOp(op) then head.sum = head.sum + op.sum elseif stats.asideOp(op) then head.aside = head.aside + op.sum end
         rows[#rows + 1] = { op = op }
     end
     if plain and not more then -- дни до журнала: от них остался только итог
@@ -384,6 +408,7 @@ local function drawHead(row, one, x, y, w)
     ui.text(x, y + 14 * S, title, 'text', 'semi')
     local note = row.old and (row.odd and 'до журнала, похоже на банк, не считается' or 'до журнала, только итог')
         or ('%d %s'):format(row.count, U.plural(row.count, 'операция', 'операции', 'операций'))
+    if (row.aside or 0) ~= 0 then note = ('%s, %s %s'):format(note, row.aside > 0 and 'и на счёт' or 'и со счёта', signed(row.aside, one.vc)) end
     local at = x + ui.measure(title, 'semi') + 10 * S
     ui.text(at, y + 16 * S, note, 'text3', 'small')
     if row.old and (row.odd or over(x, y, w, HEAD * S) and not ui.popup) then
@@ -395,7 +420,8 @@ end
 local function drawOp(row, one, x, y, w)
     local S, op = ui.S, row.op
     local h = ROW * S
-    local kind, counted = names.kind(op.kind), stats.countedOp(op)
+    local kind, aside = names.kind(op.kind), stats.asideOp(op)
+    local counted = aside or stats.countedOp(op)
     local hot = over(x - 6 * S, y, w + 12 * S, h) and not ui.popup
     if hot or edit and edit.op == op then ui.box(x - 6 * S, y, w + 12 * S, h, 'surface', 1) end
     ui.line(x, y, x + w, y, 'line')
@@ -403,22 +429,19 @@ local function drawOp(row, one, x, y, w)
     dot(x + 60 * S, y + h / 2, 4 * S, kind.color, counted and 1 or 0.5)
 
     local unknown = op.kind == 'other' and not op.named
-    local detail = op.detail ~= '' and op.detail or op.near and op.near ~= '' and (unknown and 'Рядом в чате: «' .. op.near .. '»' or op.near) or unknown and 'В чате в этот момент ничего не было' or ''
+    local detail = op.detail ~= '' and op.detail or op.near and op.near ~= '' and (unknown and 'рядом в чате: «' .. op.near .. '»' or op.near) or unknown and 'в чате об этом ничего не было' or ''
     if not unknown and detail ~= kind.name and op.title ~= kind.name then detail = kind.name .. (detail ~= '' and ' · ' .. detail or '') end
     if op.slept then detail = detail .. (detail ~= '' and ' · ' or '') .. 'пока игра спала' end
+    if op.kind == 'payday' and aside then detail = detail .. ' · в итог попадёт, когда снимешь' end
     if not counted then detail = detail .. (detail ~= '' and ' · ' or '') .. 'не считается' end
 
     local sum = signed(op.sum, one.vc)
     local under = op.acc and (op.sum > 0 and 'сразу на счёт' or 'со счёта') or op.cash and 'на руках ' .. money(op.cash, one.vc) or ''
     local edge = x + w - max(ui.measure(sum, 'mono'), ui.measure(under, 'small'), 170 * S) - 16 * S
 
-    local buttons = {} -- «Назвать» видно всегда, поэтому она с краю: под мышью ничего не съезжает
-    if hot then buttons[1] = { 'skip', counted and 'Не считать' or 'Считать' } end
-    if unknown and op.near then
-        buttons[#buttons + 1] = { 'name', 'Назвать' }
-    elseif hot and not kind.own then
-        buttons[#buttons + 1] = { 'name', 'Другой вид' }
-    end
+    local buttons = {} -- появляются под мышью, чтобы журнал был спокойным
+    if hot and not aside then buttons[1] = { 'skip', counted and 'Не считать' or 'Считать' } end
+    if hot and not kind.own then buttons[#buttons + 1] = { 'name', unknown and 'Назвать' or 'Другой вид' } end
     for i = #buttons, 1, -1 do edge = edge - ui.measure(buttons[i][2], 'small') - 26 * S end
     local at = edge
     for _, button in ipairs(buttons) do
@@ -639,7 +662,8 @@ end
 ------------------------------------------------------------------------- настройки
 
 local KEEP = { { 'quarter', '3 месяца' }, { 'year', 'Год' }, { 'ever', 'Всегда' } }
-local HUD = { { 'net', 'Чистыми' }, { 'in', 'Только доход' }, { 'hour', 'В час' } }
+local HUD = { { 'net', 'Итог' }, { 'earn', 'Заработок' }, { 'in', 'Доход' }, { 'hour', 'В час' } }
+local COUNT = { { 'all', 'Всё' }, { 'earn', 'Только заработок' } }
 local sureAt -- когда нажали «Обнулить» в первый раз
 
 local function saveHint()
@@ -657,8 +681,8 @@ end
 
 local function drawSettings()
     ui.section('Что считать')
-    local changed = ui.bool('Не считать банк и депозит', 'Снял или положил: это не заработок и не трата', cfg, 'bank')
-    changed = ui.bool('Не считать переводы себе', 'Между своими аккаунтами', cfg, 'own') or changed
+    local changed = ui.choice('Что идёт в итог', cfg.count == 'earn' and 'Банк и депозит не в счёт, PayDay сразу' or 'Каждая перемена на руках, банк тоже', COUNT, cfg, 'count')
+    changed = ui.bool('Переводы себе не заработок', 'Между своими аккаунтами', cfg, 'own') or changed
     ui.stepper('Мелочь одной строкой', 'Суммы меньше этой журнал складывает вместе', cfg, 'small', 0, 1000000, cfg.small >= 10000 and 10000 or 1000,
         function(v) return v == 0 and 'Нет' or U.dots(v) .. '$' end)
     changed = ui.choice('В HUD под деньгами', 'Что показывает строка под суммой', HUD, cfg, 'hud') or changed

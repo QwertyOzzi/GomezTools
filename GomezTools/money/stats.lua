@@ -17,20 +17,40 @@ end
 stats.timeOf = timeOf
 function stats.shift(day, count) return os.date('%Y-%m-%d', timeOf(day) + count * DAY) end
 
--- Идёт ли корзина дня в заработок.
-local function counted(name)
-    if name == 'skip' or name == 'bankskip' or name == 'away' then return false end
-    return not (name == 'bank' and cfg.bank or name == 'own' and cfg.own)
-end
-stats.counted = counted
-function stats.countedOp(op) return counted(book.bucket(op)) end
+-- Корзина дня: вид и прошли ли деньги мимо рук, сразу на счёт. 'payday@' -> 'payday', true
+local split = setmetatable({}, { __index = function(known, name)
+    local id = name:match('^(%w+)@$')
+    known[name] = { id or name, id ~= nil }
+    return known[name]
+end })
 
--- Доход, расход и число операций дня.
-local function dayTotal(day)
+-- Два счёта. all: каждая перемена денег на руках, банк тоже. Деньги, которые пришли на счёт, в нём появятся, когда их
+-- снимешь, иначе одно и то же посчиталось бы дважды. earn: сколько заработал и потратил, куда бы деньги ни пришли, а свои,
+-- переложенные из кармана в карман, не в счёт.
+local COUNTS = {
+    all = function(id, aside) return not aside and id ~= 'skip' and id ~= 'bankskip' end,
+    earn = function(id)
+        return id ~= 'skip' and id ~= 'bankskip' and id ~= 'away' and id ~= 'bank' and not (id == 'own' and cfg.own)
+    end,
+}
+local function counts(name, way)
+    local part = split[name]
+    return (COUNTS[way or cfg.count] or COUNTS.all)(part[1], part[2])
+end
+function stats.countedOp(op, way) return counts(book.bucket(op), way) end
+-- На счёт, мимо рук: в общий итог не идёт, но показать надо.
+local function aside(name)
+    local part = split[name]
+    return part[2] and part[1] ~= 'skip' and part[1] ~= 'bankskip' and not counts(name)
+end
+function stats.asideOp(op) return aside(book.bucket(op)) end
+
+-- Доход, расход и число операций дня. way: каким счётом, если не тем, что в настройках.
+local function dayTotal(day, way)
     local income, spent, n = 0, 0, 0
     if not day then return 0, 0, 0 end
     for name, one in pairs(day.k) do
-        if counted(name) then income, spent, n = income + one[1], spent + one[2], n + one[3] end
+        if counts(name, way) then income, spent, n = income + one[1], spent + one[2], n + one[3] end
     end
     local old = day.odd and 0 or day.old or 0
     if old > 0 then income = income + old else spent = spent - old end
@@ -38,28 +58,38 @@ local function dayTotal(day)
 end
 stats.dayTotal = dayTotal
 
-local function newResult() return { income = 0, spent = 0, net = 0, count = 0, kinds = {}, bins = {}, played = 0, timed = 0 } end
+-- net: итог, earned: заработок без своих переложенных денег, aside: пришло на счёт минус ушло со счёта.
+local function newResult()
+    return { income = 0, spent = 0, net = 0, count = 0, earned = 0, aside = 0, kinds = {}, account = {}, bins = {}, played = 0, timed = 0 }
+end
 
-local function kindOf(result, id)
-    local one = result.kinds[id]
+local function kindOf(list, id)
+    local one = list[id]
     if not one then
         one = { id = id, income = 0, spent = 0, count = 0 }
-        result.kinds[id] = one
+        list[id] = one
     end
     return one
 end
 
+-- Корзина целиком или одна операция: в итог, в заработок или в то, что пришло на счёт.
+local function put(result, name, income, spent, n)
+    local id = split[name][1]
+    if counts(name, 'earn') then result.earned = result.earned + income - spent end
+    local list = counts(name) and result.kinds or aside(name) and result.account
+    if not list then return end
+    if list == result.account then result.aside = result.aside + income - spent end
+    local kind = kindOf(list, id == 'own' and 'transfer' or id)
+    kind.income, kind.spent, kind.count = kind.income + income, kind.spent + spent, kind.count + n
+end
+
 local function putDay(result, day)
     if not day then return end
-    for name, one in pairs(day.k) do
-        if counted(name) then
-            local kind = kindOf(result, name == 'own' and 'transfer' or name)
-            kind.income, kind.spent, kind.count = kind.income + one[1], kind.spent + one[2], kind.count + one[3]
-        end
-    end
+    for name, one in pairs(day.k) do put(result, name, one[1], one[2], one[3]) end
     local old = day.odd and 0 or day.old or 0
     if old ~= 0 then
-        local kind = kindOf(result, 'old')
+        result.earned = result.earned + old
+        local kind = kindOf(result.kinds, 'old')
         if old > 0 then kind.income = kind.income + old else kind.spent = kind.spent - old end
     end
 end
@@ -79,14 +109,11 @@ local function hours(result, one, first, months, at)
     end
     for month in pairs(months) do
         for _, op in ipairs(book.month(one, month).list) do
-            local index = stats.countedOp(op) and at(op)
+            local index = at(op)
             if index then
                 local item, income, spent = result.bins[index], max(op.sum, 0), max(-op.sum, 0)
-                if item then item.income, item.spent, item.count = item.income + income, item.spent + spent, item.count + (op.n or 1) end
-                if result.fromOps then
-                    local kind = kindOf(result, op.own and 'transfer' or op.kind)
-                    kind.income, kind.spent, kind.count = kind.income + income, kind.spent + spent, kind.count + (op.n or 1)
-                end
+                if item and stats.countedOp(op) then item.income, item.spent, item.count = item.income + income, item.spent + spent, item.count + (op.n or 1) end
+                if result.fromOps then put(result, book.bucket(op), income, spent, op.n or 1) end
             end
         end
     end
@@ -110,7 +137,7 @@ function build.login(result, one)
     local late = max(0, floor((till - start) / 3600) - 23) -- на графике сутки, дольше не поместится: сдвигаем
     result.fromOps = true
     hours(result, one, os.date('*t', start + late * 3600).hour, { [book.day(login):sub(1, 7)] = true, [book.day(till):sub(1, 7)] = true },
-        function(op) return op.t >= login and op.t <= till and floor((op.t - start) / 3600) + 1 - late or nil end)
+        function(op) return op.kind ~= 'away' and op.t >= login and op.t <= till and floor((op.t - start) / 3600) + 1 - late or nil end) -- «Без тулса» было до входа
     result.since, result.played = login, max(0, till - login)
     result.now = floor((till - start) / 3600) + 1 - late
 end
@@ -126,7 +153,10 @@ local function days(result, one, last, count, every)
         result.bins[i + 1] = item
         putDay(result, one.days[day])
         local time = played(one, day)
-        if time > 0 then result.played, result.timed = result.played + time, result.timed + item.income - item.spent end
+        if time > 0 then
+            local income, spent = dayTotal(one.days[day], 'earn')
+            result.played, result.timed = result.played + time, result.timed + income - spent
+        end
     end
     result.now = last == book.day() and count or nil
 end
@@ -152,7 +182,10 @@ function build.year(result, one, last)
             target.income, target.spent, target.count = target.income + income, target.spent + spent, target.count + n
             putDay(result, item)
             local time = played(one, day)
-            if time > 0 then result.played, result.timed = result.played + time, result.timed + income - spent end
+            if time > 0 then
+                income, spent = dayTotal(item, 'earn')
+                result.played, result.timed = result.played + time, result.timed + income - spent
+            end
         end
     end
     result.now = 12
@@ -186,15 +219,17 @@ function stats.period(one, period, day)
         list[#list + 1] = kind
     end
     result.net = result.income - result.spent
-    result.from, result.into = {}, {}
-    for _, kind in ipairs(list) do
-        if kind.income > 0 then result.from[#result.from + 1] = { kind.id, kind.income, kind.count } end
-        if kind.spent > 0 then result.into[#result.into + 1] = { kind.id, kind.spent, kind.count } end
+    -- из чего сложилось, крупное первым. fromAside и intoAside: то же про деньги, которые прошли мимо рук
+    local function sorted(kinds, side)
+        local sums = {}
+        for _, kind in pairs(kinds) do if kind[side] > 0 then sums[#sums + 1] = { kind.id, kind[side], kind.count } end end
+        table.sort(sums, function(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end)
+        return sums
     end
-    local function bigger(a, b) if a[2] ~= b[2] then return a[2] > b[2] end return a[1] < b[1] end
-    table.sort(result.from, bigger)
-    table.sort(result.into, bigger)
-    if period == 'day' or period == 'login' then result.timed = result.net end
+    result.from, result.into = sorted(list, 'income'), sorted(list, 'spent')
+    result.fromAside, result.intoAside = sorted(result.account, 'income'), sorted(result.account, 'spent')
+    for _, kind in pairs(result.account) do result.count = result.count + kind.count end
+    if period == 'day' or period == 'login' then result.timed = result.earned end
     if result.played >= 300 then result.hourly = result.timed / result.played * 3600 end
     for i, item in ipairs(result.bins) do
         if item.count > 0 or item.income + item.spent > 0 then
@@ -206,24 +241,24 @@ function stats.period(one, period, day)
     return result
 end
 
--- Рекорд дня за всё время: день и сумма.
+-- Рекорд дня за всё время: день и сколько заработал.
 function stats.record(one)
     local best, sum
     for day, item in pairs(one.days) do
-        local income, spent = dayTotal(item)
+        local income, spent = dayTotal(item, 'earn')
         if not sum or income - spent > sum then best, sum = day, income - spent end
     end
     return best, sum
 end
 
--- В среднем за день по последней неделе. Если данных меньше недели, делим на столько дней, сколько есть.
+-- Сколько зарабатываешь в среднем за день, по последней неделе. Если данных меньше недели, делим на столько дней, сколько есть.
 function stats.pace(one)
     local today, total, first = book.day(), 0, nil
     for i = 6, 0, -1 do
         local item = one.days[stats.shift(today, -i)]
         if item then
             first = first or i
-            local income, spent = dayTotal(item)
+            local income, spent = dayTotal(item, 'earn')
             total = total + income - spent
         end
     end

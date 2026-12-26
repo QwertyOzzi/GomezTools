@@ -23,11 +23,11 @@ words.KINDS = {
     { 'tax',      'Налоги и счета', 0xD9534F },
     { 'ad',       'Объявления',     0xE0C36A },
     { 'game',     'Игры и казино',  0xFFD166 },
-    { 'bank',     'Банк',           0x5A5F68 },
-    { 'other',    'Не узнал',       0x8B909A },
+    { 'bank',     'Банк',           0xC4CCD6 },
+    { 'other',    'Другое',         0x8B909A },
     -- эти вид выбрать нельзя, их ставит сам счёт
     { 'small',    'Мелочь',         0x6F747E, true },
-    { 'away',     'Без тулса',      0x5A5F68, true },
+    { 'away',     'Без тулса',      0xB8A98A, true },
     { 'old',      'До журнала',     0x6F747E, true },
 }
 words.byId = {}
@@ -112,8 +112,11 @@ rule('tax', -1, 'вы оплатили все налоги на сумму', fun
 
 local ACCOUNT = { ['вам поступил перевод'] = true, ['вы перевели'] = true } -- это всегда мимо наличных
 
--- Без пометки [Информация] или [Подсказка] в начале строки.
-local function bare(text) return U.trim((text:gsub('^%s*%[[^%[%]]-%]%s*', '', 1))) end
+-- Без пометки [Информация] или [Подсказка] и палочки в начале строки.
+local function bare(text)
+    text = text:gsub('^[%s|]+', ''):gsub('[%s|]+$', '')
+    return U.trim((text:gsub('^%[[^%[%]]-%]%s*', '', 1)))
+end
 words.bare = bare
 
 local function tidy(text) return U.trim((text:gsub('%s+', ' '):gsub('^["«]+', ''):gsub('["»]+$', ''))) end
@@ -191,10 +194,50 @@ function words.noise(text)
     return false
 end
 
--- Про тебя ли строка: «вы», «вам», «ваш».
-function words.mine(text)
+local function anyOf(text, list)
     local low = ' ' .. U.lower(text):gsub('[%p%s]+', ' ') .. ' '
-    return low:find(' вы ', 1, true) ~= nil or low:find(' вам ', 1, true) ~= nil or low:find(' вас ', 1, true) ~= nil or low:find(' ваш', 1, true) ~= nil
+    for _, word in ipairs(list) do if low:find(word, 1, true) then return true end end
+    return false
+end
+
+-- Про тебя ли строка: «вы», «вам», «ваш».
+local YOU = { ' вы ', ' вам ', ' вас ', ' ваш' }
+function words.mine(text) return anyOf(text, YOU) end
+
+-- Отказ денег не объясняет: «Прогресс квеста не засчитан», «У вас недостаточно средств».
+local DENIED = { ' не ', ' нет ', ' нельзя ', ' недостаточно ', ' невозможно ', ' отказ', ' отмен', ' запрещ' }
+
+-- В какую сторону идут деньги этого вида, если он ходит только в одну: покупка не приносит, награда не забирает.
+local WAY = { buy = -1, tax = -1, ad = -1, sale = 1, work = 1, payday = 1 }
+
+-- Может ли строка без суммы объяснить перемену: вид узнали, это не отказ, и сторона та же.
+function words.tells(text, sum)
+    local kind = words.guess(text)
+    if anyOf(text, DENIED) then return false end
+    return not (kind and WAY[kind]) or (WAY[kind] > 0) == (sum > 0)
+end
+
+-- Надбавка к награде: «ваш бонус +115 процентов, $304.290», а пришло 568.890, то есть вместе с самой наградой.
+function words.bonus(text, sum)
+    local low = U.lower(text)
+    local percent = tonumber(low:match('(%d+) ?процент') or low:match('(%d+) ?%%'))
+    if not percent or percent == 0 or percent > 1000 then return false end
+    for _, one in ipairs(words.amounts(text)) do
+        if math.abs(one.value * (1 + 100 / percent) - sum) <= 1 or math.abs(one.value * (1 + percent / 100) - sum) <= 1 then return true end
+    end
+    return false
+end
+
+-- Что сделал с банком и сколько взяли сверху: «Вы сняли деньги с депозитного счета $10.000.000. Комиссия: $300.000».
+-- Возвращает имя операции, комиссию и где лежат деньги: bank, deposit или personal.
+function words.bank(text, sum)
+    local low, took = U.lower(text), sum > 0
+    local place, name = 'bank', took and 'со счёта' or 'на счёт'
+    if low:find('депозит', 1, true) then place, name = 'deposit', took and 'с депозита' or 'на депозит'
+    elseif low:find('личн%S+ сч') and not low:find('наличн%S+ сч') then place, name = 'personal', took and 'с личного счёта' or 'на личный счёт' end
+    local from, fee = low:find('комисси', 1, true), nil
+    for _, one in ipairs(from and words.amounts(text) or {}) do if one.at > from then fee = fee or one.value end end
+    return (took and 'Снял ' or 'Положил ') .. name, fee, place
 end
 
 -------------------------------------------------------------------- PayDay и банк

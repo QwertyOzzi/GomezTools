@@ -9,7 +9,7 @@
 --   t когда, sum сколько со знаком, near строка чата рядом, cash сколько стало на руках, n сколько слито в одну
 --
 -- День в book.json: { k = { shop = { пришло, ушло, операций }, ... }, old = итог дня до журнала, odd = похоже, что это
--- был банк, такой итог не считаем }.
+-- был банк, такой итог не считаем }. @ в конце имени: деньги прошли мимо рук, сразу на счёт, например 'payday@'.
 local G = ...
 local U, win = G.util, G.win
 local fs, json = U.fs, U.json
@@ -29,10 +29,13 @@ function M.day(time) return os.date('%Y-%m-%d', time or os.time()) end
 
 --------------------------------------------------------------------------- счёт
 
--- В какую корзину дня идёт операция. Вычитать ли банк и переводы себе, решают настройки, поэтому они отдельно.
+local V = 2 -- как складываем итоги дня. Поменялось: старые итоги пересчитываем по журналу
+
+-- В какую корзину дня идёт операция. Что из них считать, решает настройка, поэтому банк, переводы себе и деньги,
+-- которые пришли мимо рук, лежат отдельно.
 local function bucket(op)
-    if op.skip then return op.kind == 'bank' and 'bankskip' or 'skip' end
-    return op.own and 'own' or op.kind
+    local name = op.skip and (op.kind == 'bank' and 'bankskip' or 'skip') or op.own and 'own' or op.kind
+    return op.acc and name .. '@' or name
 end
 M.bucket = bucket
 
@@ -162,8 +165,8 @@ end
 
 local function save(book)
     fs.folder(book.folder)
-    local copy = { v = 1, nick = book.nick, server = book.server, vc = book.vc or nil, saved = os.time(), days = book.days }
-    for _, name in ipairs { 'cash', 'bank', 'deposit', 'personal', 'seen', 'last', 'login' } do copy[name] = book[name] end
+    local copy = { v = V, nick = book.nick, server = book.server, vc = book.vc or nil, saved = os.time(), days = book.days }
+    for _, name in ipairs { 'cash', 'bank', 'deposit', 'personal', 'seen', 'last', 'login', 'known', 'late' } do copy[name] = book[name] end
     if fs.write(book.folder .. '\\book.json', json.encode(copy)) then
         book.dirty = nil
         book.saved = copy.saved
@@ -189,7 +192,8 @@ local function folderOf(key) return FOLDER .. '\\' .. key:gsub('[^%w_%-@ ]', '_'
 -- Файл мог побиться, поэтому берём из него только то, что на месте и нужного вида.
 local function fill(book, data)
     book.nick, book.server, book.vc = data.nick, data.server, data.vc == true or nil
-    for _, name in ipairs { 'cash', 'bank', 'deposit', 'personal', 'seen', 'saved' } do book[name] = tonumber(data[name]) end
+    book.stale, book.known = data.v ~= V or nil, data.known == true or nil
+    for _, name in ipairs { 'cash', 'bank', 'deposit', 'personal', 'seen', 'saved', 'late' } do book[name] = tonumber(data[name]) end
     for _, name in ipairs { 'last', 'login' } do
         local mark = data[name]
         book[name] = type(mark) == 'table' and tonumber(mark.at) and mark or nil
@@ -223,6 +227,23 @@ function M.recount(book, day)
     if not next(item.k) and not item.old then book.days[day] = nil end
 end
 
+-- Журнал прошлой версии: чиним старые записи (M.fix возвращает true, если поправил) и складываем итоги дней заново.
+-- keep: записать на диск. Журнал соседнего окна только читаем.
+local function renew(book, keep)
+    if not book.stale then return end
+    book.stale = nil
+    local seen = {}
+    for _, month in ipairs(M.monthList(book)) do
+        for _, op in ipairs(M.month(book, month).list) do
+            local key = M.day(op.t)
+            if not seen[key] then seen[key] = true dayOf(book, key).k = {} end
+            if M.fix and M.fix(op) and keep then later(book, op) end
+            count(book, op, 1)
+        end
+    end
+    book.dirty = keep or book.dirty
+end
+
 -- Все аккаунты с диска. skip: кого не перечитывать, его ведём сами.
 function M.load(skip)
     local scan = win.scan(win.ansiToUtf8(FOLDER))
@@ -235,10 +256,12 @@ function M.load(skip)
                 local book = M.books[key]
                 if not book then
                     M.books[key] = fill(blank(key, folder), data)
+                    renew(M.books[key], true)
                     M.version = M.version + 1
                 elseif not next(book.tail) and not book.dirty and data.saved ~= book.saved then -- его ведёт соседнее окно
                     fill(book, data)
                     book.months = {}
+                    renew(book)
                     M.version = M.version + 1
                 end
             end
@@ -257,6 +280,7 @@ function M.open(nick, server)
     end
     book.nick, book.server = nick, server
     book.vc = server:lower() == 'vice city' or nil
+    renew(book, true)
     local now = os.time()
     for _, time in ipairs { now - DAY, now } do M.recount(book, M.day(time)) end
     local list = M.month(book, M.day(now):sub(1, 7)).list
