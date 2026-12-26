@@ -1,0 +1,15 @@
+# Каждая правка базы проверяется теми же правилами, что и в игре. Только читает.
+name: Проверка базы
+on:
+  push:
+    branches: [cars]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - run: |
+          git clone --quiet --depth 1 --branch cars "https://github.com/$GITHUB_REPOSITORY.git" base
+          python3 -I base/check.py base base/base.txt
