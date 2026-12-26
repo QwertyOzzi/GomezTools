@@ -84,7 +84,7 @@ end
 local FIELDS = { 'enabled', 'theme', 'frameStyle', 'frameAnim', 'glow', 'damage.enabled', 'payday.enabled', 'time.enabled',
     'radar.enabled', 'radar.frameStyle', 'radar.scale', 'radar.offsetX', 'radar.offsetY' }
 local LOOK  = { theme = 'amethyst', frameStyle = 'tactical', frameAnim = true, glow = 60, numbers = 1, smooth = true, size = 100, speedo = 100,
-    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, cosmoFps = 60 }
+    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35 }
 local PLACE = { ['radar.frameStyle'] = 'follow', ['radar.scale'] = 100, ['radar.offsetX'] = 0, ['radar.offsetY'] = 0 }
 
 local SETTERS = { -- то, что хранится не вместе с рамками окон
@@ -99,7 +99,6 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     speedoKind    = function(_, value) hud.cosmo.pick(value) end,
     cosmoFx       = function(_, value) hud.cosmo.set('fx', value) end,
     cosmoDense    = function(_, value) hud.cosmo.set('dense', value) end,
-    cosmoFps      = function(_, value) hud.cosmo.set('fps', value) end,
 }
 
 local function read(state)
@@ -239,18 +238,16 @@ local function drawSize(state)
     end)
 end
 
--- Спидометр: обычный из hud.js или «Космос» (hud\cosmo.lua). Пока держат ползунок, страница показывает новое число.
-local FPS = { { 30, '30' }, { 60, '60' } }
+-- Спидометр: обычный из hud.js или «Космос» (hud\cosmo.lua). Пока держат ползунок, на экране уже новое число.
 local tried, triedAt = nil, 0
 local function drawSpeedo(state)
     ui.section('Спидометр')
     pick('Вид спидометра', '«Космос»: 3D-приборка и эффекты полёта по краям экрана, пока ты за рулём', hud.cosmo.KINDS, state.speedoKind, SETTERS.speedoKind)
     if state.speedoKind ~= 'cosmo' then return end
-    local fx = slide('Сила эффектов', 'Полосы, камни и цвета вокруг экрана. На 0 останется одна приборка', state.cosmoFx, 0, 100, 5, '%d%%', SETTERS.cosmoFx)
+    local fx = slide('Сила эффектов', 'Полосы, камни и цвета вокруг экрана. На 0 останется одна приборка, это легче для видеокарты', state.cosmoFx, 0, 100, 5, '%d%%', SETTERS.cosmoFx)
     local dense = slide('Плотность эффектов', 'Меньше: прозрачные и светятся. Больше: яркие, но сильнее закрывают игру', state.cosmoDense, 0, 100, 5, '%d%%', SETTERS.cosmoDense)
-    pick('Кадров в секунду', 'Проседает игра: поставь 30', FPS, state.cosmoFps, SETTERS.cosmoFps)
     local text, color = hud.cosmo.status()
-    ui.value('Сейчас', 'Если тяжело, картинка сама становится проще', text, color)
+    ui.value('Сейчас', nil, text, color)
     local now, field = os.clock(), moved['Сила эффектов'] and 'fx' or moved['Плотность эффектов'] and 'dense'
     local value = field == 'fx' and fx or dense
     if not field then

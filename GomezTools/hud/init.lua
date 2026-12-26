@@ -9,7 +9,7 @@ local ffi = require 'ffi'
 local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true, hosts = {},
     banner = { view = 'full', hide = false, corner = 'full' }, -- вид онлайна на экране; corner: чей угол записан в месте баннера
     smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
-    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, fps = 60, trial = false, proven = '' } }) -- какой спидометр: usual или cosmo, см. cosmo.lua
+    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' } }) -- какой спидометр: usual или cosmo, см. cosmo.lua
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
 local cosmo = G.load('hud/cosmo', hud) -- спидометр «Космос»
 hud.cosmo = cosmo
@@ -463,18 +463,21 @@ function hud.state()
     local state = run and run.commands.hudmenu and run.env.HudApiState() or nil
     if state then -- это храним мы, а не двигатель
         state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
-        state.speedoKind, state.cosmoFx, state.cosmoDense, state.cosmoFps = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense, cfg.cosmo.fps
+        state.speedoKind, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense
     end
     return state
 end
 
 -- Размер HUD, спидометра и гладкие рамки. show: только показать, пока держат ползунок, без записи.
 function hud.setLook(field, value)
-    cfg[field] = value
+    cfg[field], hud.shownSpeedo = value, nil
     G.store.save()
     hud.call(function(env) env.HudApi.js(lookCode()) end, true)
 end
-function hud.showLook(size, speedo) hud.call(function(env) env.HudApi.js(lookCode(size, speedo)) end, true) end
+function hud.showLook(size, speedo)
+    hud.shownSpeedo = speedo -- «Космос» рисует не страница, ему число нужно здесь
+    hud.call(function(env) env.HudApi.js(lookCode(size, speedo)) end, true)
+end
 
 -- Новое число для строки под деньгами. value nil: пусть двигатель считает сам, как до блока «Заработок».
 function hud.setDaily(value, label)

@@ -1,0 +1,269 @@
+// GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
+// Шейдеры спидометра «Космос», Direct3D 9, модель 3.0. Готовый код лежит в hud\cosmo.bin, этот файл игре не нужен:
+// по нему его собирают (fxc: VS vs_3_0, остальное ps_3_0).
+float4 A : register(c0); // R.xy размер экрана, T время, D пройденный путь
+float4 B : register(c1); // K скорость 0..1, W сила эффектов, HY предел, FL вспышка
+float4 C : register(c2); // AC ускорение, RD тормоз, BN поворот, TL левый поворотник
+float4 E : register(c3); // TR правый поворотник, FX эффекты, TH тяга, DN плотность
+float4 HB : register(c4); // приборка: середина и половина размера в долях экрана
+float4 Q[4] : register(c5); // места, где эффекты уступают: левый верх, правый низ в долях экрана
+float4 QK : register(c9); // насколько там остаётся эффектов
+float4 WN : register(c10); // x: высота приборки в пикселях, y: насколько всё видно
+#define R A.xy
+#define T A.z
+#define D A.w
+#define K B.x
+#define W B.y
+#define HY B.z
+#define FL B.w
+#define AC C.x
+#define RD C.y
+#define BN C.z
+#define TL C.w
+#define TR E.x
+#define FX E.y
+#define TH E.z
+#define DN E.w
+
+sampler tN : register(s0); // туманность, повторяется
+sampler tG : register(s1); // галактика
+sampler tDB : register(s2); // корпус
+sampler tDL : register(s3); // его свет
+sampler tDM : register(s4); // маски: место на ленте, лента, стекло
+sampler tRock : register(s5);
+sampler tShip : register(s6);
+sampler tFire : register(s7);
+sampler tText : register(s8);
+
+struct V { float4 p : POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; float4 d : TEXCOORD3; float4 e : TEXCOORD4; };
+V VS(V v) { return v; }
+
+float h1(float n) { return frac(sin(n * 127.1) * 43758.5453); }
+float h2(float2 p) {
+    float3 q = frac(p.xyx * .1031);
+    q += dot(q, q.yzx + 33.33);
+    return frac((q.x + q.y) * q.z);
+}
+float dith(float2 vp) { return frac(52.98 * frac(dot(vp, float2(.0671, .00584)))); }
+float3 aces(float3 x) { return saturate((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14)); }
+float3 lin(float3 c) { return c * c * (.6 + .4 * c); }
+float2 turn(float2 p, float a) {
+    float s, c;
+    sincos(a, s, c);
+    return float2(c * p.x + s * p.y, c * p.y - s * p.x);
+}
+
+// палитра, та же, что pal в cosmo_draw.lua
+float3 pal(float x) {
+    float3 a = float3(.10, .22, .95), b = float3(.55, .10, .95), c = float3(1., .13, .52), d = float3(1., .42, .08), e = float3(.05, .85, .95);
+    float q = frac((K * 1.15 + T * .012) * .55 + x * .45) * 5.;
+    float3 r = lerp(a, b, smoothstep(0., 1., q));
+    r = lerp(r, c, smoothstep(1., 2., q));
+    r = lerp(r, d, smoothstep(2., 3., q));
+    r = lerp(r, e, smoothstep(3., 4., q));
+    return lerp(r, a, smoothstep(4., 5., q));
+}
+
+// звёзды навстречу: точки на месте, длинные следы на скорости
+float3 stars(float2 q, float L, float px, float dens, float base) {
+    float m = length(q) + 1e-4, a = atan2(q.y, q.x) / 6.2831853 + .5, lr = log(m);
+    float3 sum = 0;
+    [unroll] for (int i = 0; i < 4; i++) {
+        float n = floor(base * (1. + .55 * i)), x = a * n, id = floor(x), fa = frac(x) - .5;
+        float s0 = h2(float2(id, i * 7. + 3.)), fq = 1.15 + .4 * i;
+        float s = (lr - D * (3.2 + 1.3 * s0)) * fq + s0 * 53.;
+        float cell = floor(s), f = frac(s), hh = h2(float2(id + cell * 17.3, cell + i * 31.));
+        float mg = pow(h2(float2(cell * 3.1 + id, i + 5.)), 3.), off = (h2(float2(id * 1.7, cell * 2.3 + i)) - .5) * .7;
+        float lat = abs(fa - off) * 6.2831853 / n * m, dl = f - .72;
+        float w = px * (.42 + .85 * mg) * lerp(1., clamp(m * 1.1, .35, 2.2), .45);
+        float g = exp(-lat * lat / (w * w)) * (dl > 0. ? exp(-dl / fq * m / w * 1.6) : exp(dl / (L * fq + w / m * .8)));
+        float3 tint = lerp(float3(.62, .80, 1.), float3(1., .80, .60), smoothstep(.45, 1., h2(float2(hh * 91., id))));
+        sum += tint * g * step(hh, dens) * smoothstep(0., .42, f) * (1. - smoothstep(.86, 1., f)) * (.22 + 2.6 * mg) * smoothstep(0., .12, m);
+    }
+    return sum;
+}
+
+// неподвижные звёзды
+float3 still(float2 p, float px) {
+    float3 sum = 0;
+    [unroll] for (int i = 0; i < 3; i++) {
+        float s = 7. + 13. * i;
+        float2 g = p * s, id = floor(g), f = frac(g) - .5;
+        float h = h2(id + i * 71.);
+        float2 d = (f - (float2(h2(id + 3.7), h2(id + 9.1)) - .5) * .8) / s;
+        float mg = pow(h2(id + 21.), 6.), r = length(d) / px;
+        float g1 = exp(-r * r * .9) * (.05 + .35 * mg * mg + 2.6 * mg * mg * mg + .22 * h2(id + 44.)) + mg * mg * .55 / (1. + r * r * .4);
+        g1 += step(.35, mg) * mg * (exp(-abs(d.x) / px * 2.2 - abs(d.y) / px * .13) + exp(-abs(d.y) / px * 2.2 - abs(d.x) / px * .13)) * .8;
+        sum += step(h, .24) * lerp(float3(.65, .80, 1.), float3(1., .82, .62), saturate(h * 6.)) * g1 * (.8 + .2 * sin(T * (1. + 3. * h) + h * 40.));
+    }
+    return sum;
+}
+
+// полёт сквозь туманность: текстура обтекает камеру
+float3 tun(float2 q, float2 fw, float nu, float sp, float blur, float ph, float dt) {
+    float m = length(q) + 1e-3, lr = log(m), a = atan2(q.y, q.x) / 6.2831853 + .5 + lr * .035 + ph;
+    float dx = fw.x / m * nu / 6.2831853, gv = max(dx * 2., blur / 9. / 6.2831853 * nu * 2.2);
+    float3 sum = 0;
+    [unroll] for (int i = 0; i < 9; i++) {
+        float l = lr - blur * (i + dt) / 9.;
+        sum += lin(tex2Dgrad(tN, float2(a * nu, (l - D * sp) / 6.2831853 * nu * 2. + ph * 3.), float2(dx, 0.), float2(0., gv)).rgb);
+    }
+    return sum / 9.;
+}
+
+float box(float2 uv, float4 b, float as) {
+    float2 d = abs(uv - b.xy) - b.zw;
+    d.x *= as;
+    return length(max(d, 0.)) + min(max(d.x, d.y), 0.);
+}
+
+// всё, что летит по краям экрана
+float4 EFFECTS(float4 a : TEXCOORD0, float2 vp : VPOS) : COLOR {
+    float2 uv = a.xy; // 0,0 слева внизу
+    float as = R.x / R.y;
+    float2 p = (uv - .5) * float2(as, -1.), q = p - float2(BN * .10, -.03), fw = float2(1. / R.y, 1. / R.y);
+    float px = 1.1 / R.y, ac = max(AC, 0.), dt = dith(vp);
+    float M = pow(abs(pow(abs(p.x) / (as * .5), 2.6) + pow(abs(p.y) / .5, 2.6)), 1. / 2.6);
+    float r0 = lerp(1.02, .55, W) - .05 * FL - .05 * ac, e = smoothstep(r0, r0 + .60, M);
+    float L = .03 + .34 * W + .32 * HY + .35 * FL + .10 * ac;
+    float hm = lerp(.45, 1., smoothstep(-.03, .10, box(uv, HB, as))), mm = 1.;
+    [unroll] for (int j = 0; j < 4; j++) mm = min(mm, lerp(QK[j], 1., smoothstep(-.01, .08, box(uv, Q[j], as))));
+
+    float an = atan2(q.y, q.x);
+    float3 st = (stars(q, L, px, .26, 58.) + stars(q * 1.31 + .017, L * .7, px * .75, .22, 97.) * .6);
+    st *= lerp(float3(.75, .88, 1.), pal(an * .16 + .5) * 1.9, .55) * (.75 + .45 * HY + .7 * FL);
+    float3 nb = tun(q, fw, 2., 3.4, .06 + .12 * W, .13, dt) * .75 + tun(q, fw, 3., 6.2, .08 + .14 * W, .57, dt) * .45;
+    nb = lerp(nb, dot(nb, .33) * pal(an * .16) * 2.6, .5);
+    float w1 = smoothstep(.02, .30, K) * .6 + W * .5;
+    float3 c = (st * e * (.35 + .65 * e) * (.25 * smoothstep(0., .06, K) + W) + nb * pow(e, 2.4) * w1 * (.80 + .35 * HY + .5 * FL)) * hm;
+
+    // нижняя треть: живые цвета, их подхватит подсветка монитора
+    float yb = uv.y;
+    float2 fu = float2(uv.x * 1.6 + T * .018 * (1. + 3. * K), yb * 1.5 - T * .05 - D * .6);
+    float f1 = lin(tex2D(tN, fu * float2(.55, .35) + .2).rgb).r + lin(tex2D(tN, fu * float2(.9, .6) + float2(.5, .1)).rgb).b;
+    f1 = .35 + 1.5 * smoothstep(0., .55, f1);
+    float wave = .5 + .5 * sin(uv.x * 9. + T * .7 + D * 7.), bh = .050 + .022 * wave + .022 * K + .02 * ac, mid = (uv.x - .5) / .16;
+    float bm = (exp(-yb / bh) + .16 * (1. - smoothstep(0., .30, yb))) * (1. - .70 * exp(-mid * mid) * smoothstep(0., .06, yb));
+    float3 bc = lerp(pal(uv.x * .95), pal(uv.x * .95 + .22), wave);
+    bc = lerp(bc, float3(1., .42, .04), saturate(TL * (1. - smoothstep(0., .55, uv.x)) + TR * smoothstep(.45, 1., uv.x)) * .95);
+    bc = lerp(bc, float3(1., .03, .05), RD * .92);
+    c += bc * bm * f1 * (.42 + .42 * K + .25 * ac + .40 * max(max(TL, TR), RD)) * .80 * hm;
+    c += float3(1., .44, .05) * (TL * exp(-uv.x * as / .045) + TR * exp(-(1. - uv.x) * as / .045)) * (1. - smoothstep(.1, .75, uv.y)) * .5;
+
+    // разряды по кромке на пределе
+    float md = min(min(uv.x, 1. - uv.x) * as, min(uv.y, 1. - uv.y)), ar = 0.;
+    [unroll] for (int i = 0; i < 3; i++) {
+        float nn = tex2Dlod(tN, float4(an * .31 + i * .37 + floor(T * 11. + i * 3.) * .173, .2 + i * .21, 0, 0)).g * .5 +
+                   tex2Dlod(tN, float4(an * 1.3 + i * .7 + floor(T * 11.) * .31, .6, 0, 0)).b * .25;
+        ar += .0006 / (abs(md - .012 - nn * .10) + .0012) * step(.62, h1(floor(T * 7. + i * 5.) + i));
+    }
+    c += lerp(pal(.2), float3(.8, .95, 1.), .6) * ar * (1. - smoothstep(0., .12, md)) * smoothstep(.55, .95, M) * HY * .55 * hm;
+
+    c = aces(c * lerp(1., .72, smoothstep(.55, 1., uv.y)) * 1.08 * FX * mm);
+    float l = max(c.r, max(c.g, c.b)), dark = .42 * W * e * e * FX * mm;
+    float3 g = pow(c, 1. / 2.2) * smoothstep(0., .05, l + .002) + (dt - .5) / 255. * step(.01, l);
+    return float4(max(g, 0.) * .93, clamp(l * DN + dark * (1. - l), 0., .92)) * WN.y;
+}
+
+// космос за стеклом приборки. a.xy: место на приборке, 0,0 слева вверху
+float4 SPACE(float4 a : TEXCOORD0, float2 vp : VPOS) : COLOR {
+    float2 uv = a.xy, q = (uv - float2(.5 + BN * .045, .47)) * float2(1800. / 780., 1.) * 2.6;
+    float px = 2.6 / WN.x, fly = smoothstep(.02, .40, K), L = .02 + .12 * fly * K + .45 * W * W, dt = dith(vp);
+    float2 pl = q * float2(.10, .20) + float2(.36 + T * .002 + BN * .02, .30), fw = float2(px, px);
+    float3 n0 = lin(tex2D(tN, pl).rgb) * .95 + lin(tex2D(tN, pl * 2.1 + float2(.3, .6)).rgb) * .18;
+    float3 n1 = tun(q, fw, 1., 3.4, .08 + .25 * W, .13, dt) * 1.15 + tun(q, fw, 2., 5.6, .08 + .35 * W, .57, dt) * .5;
+    n1 *= smoothstep(.05, .8, length(q * float2(.6, 1.)));
+    float3 c = float3(.002, .003, .010) + lerp(n0, n1, fly);
+    c = lerp(c, dot(c, .33) * pal(q.x * .12) * 2.4, .35);
+    // галактика проплывает мимо
+    float s = frac(D * .62 + .56), g = .115 * exp(4.05 * s), ga = smoothstep(.02, .2, s) * (1. - smoothstep(.82, 1., s));
+    float2 gp = turn(q - float2(.95, -.22) * g - float2(BN * .1, 0.), .42) / (g * .9);
+    gp /= 1. + gp.y * .16;
+    gp.y /= .40;
+    float gr = length(gp);
+    float3 gt = lin(tex2Dlod(tG, float4(turn(gp, T * .022) * .5 + .5, 0, 1)).rgb) * 1.5 + float3(1., .80, .55) * .55 * exp(-length(gp * float2(1., .6)) * 11.);
+    c += gt * ga * (1. - .45 * W) * (1. - smoothstep(.75, 1., gr));
+    c += still(q + float2(3., 2.), px) * (1. - .85 * fly) * .9;
+    c += stars(q, L, px, lerp(.12, .26, fly), 46.) * smoothstep(0., .12, K) * .75 * smoothstep(.10, .75, length(q * float2(.8, 1.1)));
+    c *= 1. + FL * .6;
+    float side = max(smoothstep(.06, .17, uv.x) * (1. - smoothstep(.33, .43, uv.x)), smoothstep(.58, .68, uv.x));
+    float2 mq = q * float2(1., 1.5);
+    c *= (1. - .86 * side * smoothstep(.22, .40, uv.y)) * (1. - .55 * exp(-dot(mq, mq) * 2.2)) * (1. - .55 * smoothstep(.68, .80, uv.y));
+    float glass = smoothstep(.3, .7, tex2Dlod(tDM, float4((uv * float2(1800., 780.) - 90.) / float2(1620., 600.), 0, 0)).b);
+    return float4(pow(aces(c * 1.2), 1. / 2.2) * glass, glass) * WN.y;
+}
+
+// корпус из рендера: слои света складываются вживую, поэтому лента, поворотники и блики меняются
+float4 BODY(float4 a : TEXCOORD0) : COLOR {
+    float2 u = (a.xy * float2(1800., 780.) - 90.) / float2(1620., 600.);
+    float in_ = step(0., u.x) * step(u.x, 1.) * step(0., u.y) * step(u.y, 1.);
+    float4 P = tex2D(tDB, u);
+    float3 G = tex2D(tDL, u).rgb, M = tex2D(tDM, u).rgb;
+    float am2 = tex2D(tDL, float2(1. - u.x, u.y)).b;
+    G *= G;
+    am2 *= am2;
+    float t = M.r, on = step(.002, K), lit = (1. - smoothstep(K - .006, K + .006, t)) * on, hd = exp(-abs(t - K) * 60.) * on;
+    float3 lc = lerp(pal(.05), pal(.35), t) * 1.05 + float3(.015, .03, .05);
+    lc = lerp(lc, float3(1., .20, .06), smoothstep(.84, .95, t));
+    lc = lerp(lc, float3(1., .04, .05), RD);
+    float tk = .30 + .70 * smoothstep(.06, .16, abs(frac(t * 13. + .5) - .5));
+    float3 bs = lin(P.rgb), env = lerp(pal(0.), pal(.4), u.x);
+    bs = lerp(bs, dot(bs, .33), .45) * 1.55;
+    bs += bs * env * (.45 + .6 * TH);
+    bs += bs * pow(saturate(cos(abs(u.x - .5) * 7. + u.y * 1.2 - D * 38.)), 24.) * smoothstep(.02, .4, K) * float3(2.2, 2.6, 3.4);
+    float3 c = bs + G.r * (lc * lit + .8 * hd) * .85 + G.g * (env * (.30 + .45 * TH) + .03) * .75 + float3(1., .36, .03) * (G.b * TL + am2 * TR) * 2.6;
+    c += M.g * (lc * lit * tk * 1.25 + 1.4 * hd + float3(.018, .022, .032) * tk);
+    float al = P.a * (1. - M.b);
+    float gl = (saturate(1. - abs(u.x * 2.7 + u.y - 1.55) / .30) * .050 + saturate(1. - abs(u.x * 2.7 + u.y - 2.15) / .10) * .035) * M.b * (1. - smoothstep(.2, .75, u.y));
+    return float4(pow(aces(c), 1. / 2.2) * al + float3(.75, .88, 1.) * gl, al) * in_ * WN.y;
+}
+
+// камни, корабли, следы и огни. a: место внутри 0..1, смаз; b: кадр атласа; c: цвет и сила; d: вид, плотность, место на приборке; e: дымка
+float4 SPRITE(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3, float4 e : TEXCOORD4, float2 vp : VPOS) : COLOR {
+    float2 q = a.xy, gx = ddx(q) * b.zw, gy = ddy(q) * b.zw;
+    float4 o = 0;
+    float mask = step(9., d.x), kind = d.x - mask * 10.; // +10: внутри приборки, видно только за стеклом
+    if (kind < 1.5) { // 0 камень, 1 корабль
+        float n = dot(abs(a.zw), 1.) > .0005 ? 9. : 1., j = dith(vp);
+        [loop] for (int i = 0; i < 9; i++) {
+            if (i < n) {
+                float2 k = q + a.zw * (n > 1. ? (i + j) / n - .5 : 0.);
+                float4 s = kind < .5 ? tex2Dgrad(tRock, b.xy + k * b.zw, gx, gy) : tex2Dgrad(tShip, b.xy + k * b.zw, gx, gy);
+                s.rgb *= s.a;
+                o += s * step(0., k.x) * step(k.x, 1.) * step(0., k.y) * step(k.y, 1.);
+            }
+        }
+        o /= n;
+        o.rgb = lerp(o.rgb * c.rgb, e.rgb * o.a, e.a);
+        o *= c.a;
+    } else if (kind < 2.5) { // свет сопел
+        o.rgb = tex2Dgrad(tFire, b.xy + q * b.zw, gx, gy).rgb * c.rgb * c.a;
+    } else if (kind < 3.5) { // след
+        float y = abs(q.y - .5) * 2., w = lerp(.10, 1., pow(saturate(q.x), .7)), z = -y * y / (w * w);
+        o.rgb = (c.rgb * exp(z * 7.) * .75 + exp(z * 60.) * .9) * (1. - smoothstep(.965, 1., q.x)) * pow(saturate(q.x), 1.7) * c.a;
+        o.a = saturate(max(o.r, max(o.g, o.b))) * d.y;
+    } else { // огонёк
+        float r = length(q - .5) * 2.;
+        o.rgb = (c.rgb * pow(saturate(1. - r), 2.4) + pow(saturate(1. - r * 1.9), 3.)) * c.a;
+        o.a = saturate(max(o.r, max(o.g, o.b))) * d.y;
+    }
+    o *= lerp(1., smoothstep(.3, .7, tex2Dlod(tDM, float4((d.zw * float2(1800., 780.) - 90.) / float2(1620., 600.), 0, 0)).b), mask);
+    return o * WN.y;
+}
+
+// цифры и полоски. a: место в атласе и внутри 0..1; b: цвет сверху; c: цвет снизу; d: вид, ширина, высота, скругление
+float4 TEXT(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3) : COLOR {
+    float4 color = lerp(b, c, smoothstep(0., 1., a.w)); // цвет без умножения на прозрачность
+    float k;
+    if (d.x < 1.5) { // 0 буквы, 1 их размытая тень или свечение
+        float2 t = tex2D(tText, a.xy).ga; // чёткие и размытые
+        k = d.x < .5 ? t.x : saturate(t.y * d.y);
+    } else { // полоска со скруглением, размеры в пикселях
+        float2 g = abs(a.zw - .5) * d.yz - d.yz * .5 + d.w;
+        k = saturate(.5 - (length(max(g, 0.)) + min(max(g.x, g.y), 0.) - d.w));
+        color = lerp(b, c, a.z);
+    }
+    color.a *= k;
+    // свечение прибавляется (d.w < 0), остальное ложится поверх
+    return float4(color.rgb * color.a, d.x < 1.5 && d.w < 0. ? 0. : color.a) * WN.y;
+}

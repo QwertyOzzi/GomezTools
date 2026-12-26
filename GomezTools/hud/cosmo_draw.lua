@@ -1,0 +1,292 @@
+-- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
+-- Рисование спидометра «Космос» видеокартой игры: Direct3D 9 напрямую, без браузера и без mimgui.
+-- Картинки, готовые шейдеры и цифры лежат в cosmo.bin, исходник шейдеров в cosmo_shaders.txt. Что и где рисовать,
+-- решает cosmo_scene.lua, здесь только доставка на видеокарту: загрузить, собрать вершины, отдать, вернуть всё как было.
+local G = ...
+local U = G.util
+local ffi = require 'ffi'
+
+local draw = { why = nil }
+local FILE = G.root .. '\\hud\\cosmo.bin'
+
+-- Номера функций в таблицах Direct3D 9. Меняться они не могут, на них держатся все программы.
+local function kind(text) return ffi.typeof('long (__stdcall *)(void *' .. text .. ')') end
+local DEVICE = {
+    state        = { 3,   kind '' },
+    backBuffer   = { 18,  kind ', unsigned int, unsigned int, int, void **' },
+    texture      = { 23,  kind ', unsigned int, unsigned int, unsigned int, unsigned long, int, int, void **, void *' },
+    setTarget    = { 37,  kind ', unsigned long, void *' },
+    getTarget    = { 38,  kind ', unsigned long, void **' },
+    setDepth     = { 39,  kind ', void *' },
+    getDepth     = { 40,  kind ', void **' },
+    begin        = { 41,  kind '' },
+    finish       = { 42,  kind '' },
+    render       = { 57,  kind ', int, unsigned long' },
+    block        = { 59,  kind ', int, void **' },
+    setTexture   = { 65,  kind ', unsigned long, void *' },
+    sampler      = { 69,  kind ', unsigned long, int, unsigned long' },
+    triangles    = { 83,  kind ', int, unsigned int, const void *, unsigned int' },
+    layout       = { 86,  kind ', const void *, void **' },
+    setLayout    = { 87,  kind ', void *' },
+    vertex       = { 91,  kind ', const void *, void **' },
+    setVertex    = { 92,  kind ', void *' },
+    pixel        = { 106, kind ', const void *, void **' },
+    setPixel     = { 107, kind ', void *' },
+    constants    = { 109, kind ', unsigned int, const float *, unsigned int' },
+}
+local RELEASE, APPLY = { 2, kind '' }, { 5, kind '' }
+local ABOUT, LOCK, UNLOCK = { 12, kind ', void *' }, { 19, kind ', unsigned int, void *, const void *, unsigned long' }, { 20, kind ', unsigned int' }
+
+local pointers = ffi.typeof('void ***')
+local function method(object, about) return ffi.cast(about[2], ffi.cast(pointers, object)[0][about[1]]) end
+local function release(object) if object ~= nil then method(object, RELEASE)(object) end end
+
+local box = ffi.new('void *[1]')
+local function taken(result) -- что вернула функция создания
+    if result < 0 or box[0] == nil then return nil end
+    local object = box[0]
+    box[0] = nil
+    return object
+end
+
+------------------------------------------------------------------- загрузка
+
+local FORMATS = { DXT1 = 0x31545844, DXT5 = 0x35545844, X8 = 22, A8L8 = 51 }
+local BLOCK = { DXT1 = 8, DXT5 = 16 }        -- байт на квадрат 4x4
+local POINT = { X8 = 4, A8L8 = 2 }           -- байт на точку
+local MANAGED, DEFAULT, DYNAMIC = 1, 0, 0x200
+
+-- Порядок как в шейдерах: register(s0), s1 и дальше. Повторяется только туманность.
+local ORDER = { 'nebula', 'galaxy', 'dash', 'light', 'mask', 'rocks', 'ship', 'fire', 'text' }
+local set -- всё, что лежит на видеокарте: { device, textures, shaders, layout, fragile }
+
+function draw.free()
+    if not set then return end
+    for _, object in pairs(set.textures) do release(object) end
+    for _, object in pairs(set.shaders) do release(object) end
+    release(set.layout)
+    set = nil
+end
+
+-- Перед сбросом устройства держать можно не всё. Обычные картинки его переживают сами.
+function draw.lost() if set and set.fragile then draw.free() end end
+
+local locked = ffi.new('struct { int pitch; void *bits; }')
+local function picture(device, about, bytes)
+    local create, format = method(device, DEVICE.texture), FORMATS[about.f]
+    local object = taken(create(device, about.w, about.h, #about.levels, 0, format, MANAGED, box, nil))
+    if not object then -- устройство нового образца так не умеет, тогда по-другому
+        object = taken(create(device, about.w, about.h, #about.levels, DYNAMIC, format, DEFAULT, box, nil))
+        if not object then return end
+        set.fragile = true
+    end
+    for i, level in ipairs(about.levels) do
+        local w, h = math.max(1, math.floor(about.w / 2 ^ (i - 1))), math.max(1, math.floor(about.h / 2 ^ (i - 1)))
+        local block = BLOCK[about.f]
+        local rows, row = block and math.ceil(h / 4) or h, block and math.ceil(w / 4) * block or w * POINT[about.f]
+        if method(object, LOCK)(object, i - 1, locked, nil, 0) < 0 then release(object) return end
+        local to, from = ffi.cast('char *', locked.bits), bytes + level[1]
+        for y = 0, rows - 1 do ffi.copy(to + y * locked.pitch, from + y * row, row) end
+        method(object, UNLOCK)(object, i - 1)
+    end
+    return object
+end
+
+local function load(device)
+    local data = U.fs.read(FILE)
+    local head = data and data:match('^[^\n]+')
+    local info = head and U.json.decode(head)
+    if type(info) ~= 'table' or not info.tex then return nil, 'file' end
+    draw.glyphs, draw.nozzles = info.glyphs, info.nozzles
+    local bytes = ffi.cast('const char *', data) + #head + 1
+    set = { device = device, textures = {}, shaders = {} }
+    for name, place in pairs(info.shaders) do
+        local code = ffi.new('uint32_t[?]', place[2] / 4) -- код должен лежать ровно, по четыре байта
+        ffi.copy(code, bytes + place[1], place[2])
+        local shader = taken(method(device, name == 'VS' and DEVICE.vertex or DEVICE.pixel)(device, code, box))
+        if not shader then draw.free() return nil, 'shader' end
+        set.shaders[name] = shader
+    end
+    -- шесть четвёрок чисел: место и пять TEXCOORD
+    local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[7]')
+    for i = 0, 5 do parts[i] = { 0, i * 16, 3, 0, i == 0 and 0 or 5, math.max(0, i - 1) } end
+    parts[6] = { 255, 0, 17, 0, 0, 0 }
+    set.layout = taken(method(device, DEVICE.layout)(device, parts, box))
+    if not set.layout then draw.free() return nil, 'shader' end
+    for name, about in pairs(info.tex) do
+        local object = picture(device, about, bytes)
+        if not object then draw.free() return nil, 'memory' end
+        set.textures[name] = object
+    end
+    return true
+end
+jit.off(load, true)
+jit.off(picture, true)
+
+-------------------------------------------------------------------- вершины
+
+local SIZE, MOST = 24, 400 * 6 -- чисел в вершине, вершин за один раз
+local buffer = ffi.new('float[?]', SIZE * MOST)
+local count = 0
+local kx, ky = 0, 0 -- точка экрана в -1..1
+-- куда ложатся места: по умолчанию точки экрана, для приборки её единицы 1800 x 780 с поворотом
+local ox, oy, xx, xy, yx, yy = 0, 0, 1, 0, 0, 1
+
+function draw.plain() ox, oy, xx, xy, yx, yy = 0, 0, 1, 0, 0, 1 end
+function draw.turned(x, y, midX, midY, angle, scale)
+    local c, s = math.cos(angle) * scale, math.sin(angle) * scale
+    xx, xy, yx, yy = c, -s, s, c
+    ox, oy = x - midX * xx - midY * xy, y - midX * yx - midY * yy
+end
+
+local function point(x, y, a1, a2, a3, a4, b1, b2, b3, b4, c1, c2, c3, c4, d1, d2, d3, d4, e1, e2, e3, e4)
+    if count >= MOST then return end
+    local v = buffer + count * SIZE
+    -- у Direct3D 9 середина точки на целом числе, поэтому сдвиг на половину
+    v[0], v[1], v[2], v[3] = (ox + x * xx + y * xy - 0.5) * kx - 1, 1 - (oy + x * yx + y * yy - 0.5) * ky, 0.5, 1
+    v[4], v[5], v[6], v[7] = a1, a2, a3, a4
+    v[8], v[9], v[10], v[11] = b1, b2, b3, b4
+    v[12], v[13], v[14], v[15] = c1, c2, c3, c4
+    v[16], v[17], v[18], v[19] = d1, d2, d3, d4
+    v[20], v[21], v[22], v[23] = e1, e2, e3, e4
+    count = count + 1
+end
+
+local QX, QY = { 0, 1, 0, 0, 1, 1 }, { 0, 0, 1, 1, 0, 1 }
+
+-- Прямоугольник целиком под один шейдер: внутрь идёт место 0..1. up: снизу вверх.
+function draw.sheet(x, y, w, h, up)
+    for i = 1, 6 do
+        local qx, qy = QX[i], QY[i]
+        point(x + w * qx, y + h * qy, qx, up and 1 - qy or qy, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    end
+end
+
+-- Летящая вещь. what: 0 камень, 1 корабль, 2 свет сопел, 3 след, 4 огонёк, +10 видно только за стеклом приборки.
+-- cell: кадр атласа, bx и by: смаз, last: плотность, hr..ha: дымка.
+local WHOLE = { 0, 0, 1, 1 }
+function draw.sprite(what, x, y, w, h, angle, cell, r, g, b, a, bx, by, last, hr, hg, hb, ha)
+    if not (a > 0.004) then return end
+    local c, s = math.cos(angle), math.sin(angle)
+    cell = cell or WHOLE
+    for i = 1, 6 do
+        local qx, qy = QX[i], QY[i]
+        local px, py = (qx - 0.5) * w, (qy - 0.5) * h
+        local X, Y = x + px * c - py * s, y + px * s + py * c
+        point(X, Y, qx, qy, bx or 0, by or 0, cell[1], cell[2], cell[3], cell[4], r, g, b, a,
+            what, last or 0, X / 1800, Y / 780, hr or 0, hg or 0, hb or 0, ha or 0)
+    end
+end
+
+-- Буква или значок из атласа. soft: размытая (тень, свечение) с такой силой; light: прибавлять, а не класть поверх.
+-- top и bottom: где по высоте начинается и кончается переход цвета.
+function draw.glyph(cell, x, y, scale, r, g, b, a, r2, g2, b2, a2, top, bottom, soft, light)
+    local left, up, w, h = x + cell[5] * scale, y + cell[6] * scale, cell[7] * scale, cell[8] * scale
+    for i = 1, 6 do
+        local qx, qy = QX[i], QY[i]
+        local Y = up + h * qy
+        point(left + w * qx, Y, cell[1] + cell[3] * qx, cell[2] + cell[4] * qy, qx, (Y - top) / (bottom - top),
+            r, g, b, a, r2, g2, b2, a2, soft and 1 or 0, soft or 0, 0, light and -1 or 0, 0, 0, 0, 0)
+    end
+end
+
+-- Полоска со скруглением, цвет меняется слева направо. unit: сколько точек экрана в единице приборки.
+function draw.bar(x, y, w, h, radius, unit, r, g, b, a, r2, g2, b2, a2)
+    for i = 1, 6 do
+        local qx, qy = QX[i], QY[i]
+        point(x + w * qx, y + h * qy, 0, 0, qx, qy, r, g, b, a, r2, g2, b2, a2, 2, w * unit, h * unit, radius * unit, 0, 0, 0, 0)
+    end
+end
+
+----------------------------------------------------------------------- кадр
+
+local TRIANGLES, ALL = 4, 1
+-- прозрачность: цвет уже умножен на неё, поэтому ONE и INVSRCALPHA. Остальное выключаем, вдруг игра оставила.
+local STATES = { { 7, 0 }, { 8, 3 }, { 9, 2 }, { 14, 0 }, { 15, 0 }, { 19, 2 }, { 20, 6 }, { 22, 1 }, { 27, 1 }, { 28, 0 }, { 52, 0 },
+    { 128, 0 }, { 129, 0 }, { 130, 0 }, { 131, 0 }, { 132, 0 }, { 133, 0 }, { 152, 0 }, { 168, 7 }, { 171, 1 }, { 174, 0 }, { 194, 0 }, { 206, 0 } }
+local WRAP, CLAMP, LINEAR = 1, 3, 2
+local about = ffi.new('struct { unsigned int format, type, usage, pool, samples, quality, width, height; }')
+local numbers = ffi.new('float[4]')
+local now -- кадр, который рисуется: { device, call, block, target, depth, screen, began }
+
+function draw.const(register, a, b, c, d)
+    numbers[0], numbers[1], numbers[2], numbers[3] = a, b, c, d
+    now.call.constants(now.device, register, numbers, 1)
+end
+
+-- Нарисовать всё накопленное одним шейдером.
+function draw.flush(shader)
+    if count > 0 then
+        now.call.setPixel(now.device, set.shaders[shader])
+        local result = now.call.triangles(now.device, TRIANGLES, count / 3, buffer, SIZE * 4)
+        if result < 0 then now.failed = true end
+    end
+    count = 0
+end
+
+local function finish()
+    local n = now
+    now, count = nil, 0
+    if n.began then n.call.finish(n.device) end
+    if n.target then n.call.setTarget(n.device, 0, n.target) end
+    if n.moved then n.call.setDepth(n.device, n.depth) end
+    if n.block then method(n.block, APPLY)(n.block) end -- вернуть игре все её настройки
+    release(n.block) release(n.target) release(n.depth) release(n.screen)
+    return not n.failed
+end
+
+local function start(device)
+    local call = {}
+    for name, item in pairs(DEVICE) do call[name] = method(device, item) end
+    now = { device = device, call = call }
+    now.screen = taken(call.backBuffer(device, 0, 0, 0, box))
+    if not now.screen or method(now.screen, ABOUT)(now.screen, about) < 0 or about.width == 0 then return end
+    -- Снимок настроек живёт один кадр: оставить его нельзя, с ним игра не вернётся из свёрнутого вида.
+    now.block = taken(call.block(device, ALL, box))
+    if not now.block then return end
+    now.target = taken(call.getTarget(device, 0, box))
+    if now.target ~= now.screen then
+        now.depth, now.moved = taken(call.getDepth(device, box)), true
+        call.setDepth(device, nil)
+        if call.setTarget(device, 0, now.screen) < 0 then return end
+    end
+    now.began = call.begin(device) >= 0 -- отказ значит, что сцена уже открыта
+    for _, item in ipairs(STATES) do call.render(device, item[1], item[2]) end
+    call.setLayout(device, set.layout)
+    call.setVertex(device, set.shaders.VS)
+    for i, name in ipairs(ORDER) do
+        local place = name == 'nebula' and WRAP or CLAMP
+        call.setTexture(device, i - 1, set.textures[name])
+        call.sampler(device, i - 1, 1, place)
+        call.sampler(device, i - 1, 2, place)
+        for filter = 5, 7 do call.sampler(device, i - 1, filter, LINEAR) end
+        call.sampler(device, i - 1, 8, 0)
+        call.sampler(device, i - 1, 9, 0)
+        call.sampler(device, i - 1, 11, 0)
+    end
+    local w, h = tonumber(about.width), tonumber(about.height)
+    kx, ky = 2 / w, 2 / h
+    draw.plain()
+    return w, h
+end
+
+-- Один кадр: scene(w, h) рисует. Ответ: true или nil и причина. 'later': сейчас нельзя, надо попробовать в другой раз.
+function draw.frame(scene)
+    local device = ffi.cast('void *', getD3DDevicePtr())
+    if device == nil or method(device, DEVICE.state)(device) ~= 0 then return nil, 'later' end
+    if set and set.device ~= device then draw.free() end
+    if not set then
+        local ok, why = load(device)
+        if not ok then return nil, why end
+    end
+    local w, h = start(device)
+    local ok, why = w ~= nil, 'later'
+    if ok then ok, why = pcall(scene, w, h) end -- ошибка в сцене не должна оставить игру с нашими настройками
+    if not finish() and ok then return nil, 'refused' end
+    if not ok then return nil, why end
+    return true
+end
+-- Вызовов немного, а чужие перехватчики внутри них могут звать Lua: такой код компилировать нельзя.
+for _, fn in ipairs { method, release, taken, draw.const, draw.flush, finish, start, draw.frame, draw.free } do jit.off(fn, true) end
+
+return draw
