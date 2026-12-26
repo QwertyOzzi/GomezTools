@@ -8,8 +8,11 @@ local ffi = require 'ffi'
 
 local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true, hosts = {},
     banner = { view = 'full', hide = false, corner = 'full' }, -- вид онлайна на экране; corner: чей угол записан в месте баннера
-    smooth = true, size = 100, speedo = 100 }) -- гладкие рамки, размер HUD и спидометра в процентах
+    smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
+    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, fps = 60, trial = false, proven = '' } }) -- какой спидометр: usual или cosmo, см. cosmo.lua
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
+local cosmo = G.load('hud/cosmo', hud) -- спидометр «Космос»
+hud.cosmo = cosmo
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
 local FILES = G.root .. '\\hud'       -- программа: двигатель, страница cef\*.js, библиотеки lib\*.lua
@@ -318,14 +321,15 @@ local function build()
         return bannerCode(r) .. code .. ECHO
     end
 
-    -- Ответы страницы: замеры браузера (cef\stats.js), подпись места (cef\place.js) и данные учёта (echo в
-    -- cef\online.js). Данные
+    -- Ответы страницы: замеры браузера (cef\stats.js), подпись места (cef\place.js), спидометр «Космос» (cef\cosmo.js)
+    -- и данные учёта (echo в cef\online.js). Данные
     -- учёта идут кусками: пакет длиннее 4096 байт двигатель не увидит.
     function env.catchFromPage(data)
         if data.key == 'stats' then
             if type(data.value) == 'table' then hud.stats, hud.statsAt = data.value, os.clock() end
             return
         end
+        if data.key == 'cosmo' then return cosmo.caught(data.value) end
         if data.key == 'place' then
             local list, done = U.json.decode(data.value), hud.onPlace
             hud.onPlace = nil
@@ -457,7 +461,10 @@ end
 
 function hud.state()
     local state = run and run.commands.hudmenu and run.env.HudApiState() or nil
-    if state then state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo end -- это храним мы, а не двигатель
+    if state then -- это храним мы, а не двигатель
+        state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
+        state.speedoKind, state.cosmoFx, state.cosmoDense, state.cosmoFps = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense, cfg.cosmo.fps
+    end
     return state
 end
 
@@ -587,6 +594,7 @@ function hud.start()
     if hud.missing.ArzBridge then
         G.hello.later('нет библиотеки ArzBridge.lua, часть настроек не дойдёт до экрана. Положи её в moonloader\\GomezTools\\hud\\lib.', 'HUD', 'err')
     end
+    cosmo.start()
     run = build()
     run.env.lua_thread.create(run.env.main)
 end
@@ -610,6 +618,7 @@ function hud.tick(now)
     if not r.commands.hudmenu then return end
     if cfg.banner.hide and cfg.banner.view ~= 'hud' and sampIsChatInputActive() then hud.hold('chat') end
     keepLive(r, now)
+    cosmo.tick(r, now)
     if hud.online and now >= (r.compareAt or 0) and not isPauseMenuActive() then
         r.compareAt = now + 2
         if G.playtime.compare(hud.online, now - hud.onlineAt) then
@@ -631,6 +640,7 @@ end)
 function hud.stop(quit)
     local old = run
     run = nil
+    cosmo.stop()
     if not old then return end
     local env, queue = old.env, old.env.ArzHudCefQueue
     local state = old.commands.hudmenu and env.HudApiState()

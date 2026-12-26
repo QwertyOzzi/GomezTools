@@ -25,6 +25,7 @@
     let disposed = false;
     window.__arizonaHudDispose = () => {
         disposed = true;
+        window.__gtSpeedoState = null; // [GomezTools] the space speedometer (cef\cosmo.js) falls asleep
         document.body.removeAttribute('data-arz-hud-view');
         document.body.classList.remove('arz-winter');
         if (window.__arizonaWidgetsDispose) {
@@ -2096,7 +2097,7 @@
     // transition tick, so we make every animation/transition finish in 1 ms (end state is kept,
     // animationend/transitionend still fire, so UI logic is unaffected) and drop backdrop-filter,
     // the most expensive effect to composite. Our own HUD/menu keep their look (eco mode covers them).
-    const LITE_KEEP = '#my-custom-hud, #my-custom-speedo, #arizona-radar-frame, #arizona-vehicle-notice, #arizona-hud-settings-menu, [class^="arzhud"], [id^="arzhud"]';
+    const LITE_KEEP = '#gt-cosmo, #my-custom-hud, #my-custom-speedo, #arizona-radar-frame, #arizona-vehicle-notice, #arizona-hud-settings-menu, [class^="arzhud"], [id^="arzhud"]';
     const LITE_CSS = `
         html.arz-lite *:not(:is(${LITE_KEEP}), :is(${LITE_KEEP}) *),
         html.arz-lite *:not(:is(${LITE_KEEP}), :is(${LITE_KEEP}) *)::before,
@@ -3151,6 +3152,8 @@
         turnRight: false
     };
 
+    window.__gtSpeedoState = speedoState; // [GomezTools] cef\cosmo.js reads the car from here
+
     let speedoAnimFrame = null;
     let lastSpeedoTime = performance.now();
     let lastRenderedSpeed = -1;
@@ -3732,7 +3735,7 @@
     // order. So our layers get z-index 0 and are kept as the FIRST children of <body>: then every
     // Arizona element that comes later in the page (all its windows) paints above them.
     // The settings menu and toasts are not touched: they stay on top.
-    const BOTTOM_LAYER_IDS = ['my-custom-hud', 'my-custom-speedo', 'arizona-radar-frame', 'arz-online-banner', 'arizona-vehicle-notice', 'hud-green-zone'];
+    const BOTTOM_LAYER_IDS = ['gt-cosmo', 'my-custom-hud', 'my-custom-speedo', 'arizona-radar-frame', 'arz-online-banner', 'arizona-vehicle-notice', 'hud-green-zone'];
     (function installBottomLayers() {
         let style = document.getElementById('arz-bottom-layers-style');
         if (!style) {

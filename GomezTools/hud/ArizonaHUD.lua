@@ -4021,8 +4021,8 @@ local function setupBridgeCallbacks(b)
             if arzOnline then arzOnline:handleAction(data) end
         elseif eventName == "online_sync_result" then
             if arzOnline then arzOnline:handleSyncResult(data) end
-        elseif eventName == "set_cef_mode" and type(data) == "table" and (data.key == "stats" or data.key == "online" or data.key == "place") then
-            catchFromPage(data) -- [GomezTools] показатели браузера (cef\stats.js), данные учёта (cef\online.js), место (cef\place.js)
+        elseif eventName == "set_cef_mode" and type(data) == "table" and (data.key == "stats" or data.key == "online" or data.key == "place" or data.key == "cosmo") then
+            catchFromPage(data) -- [GomezTools] показатели браузера (cef\stats.js), данные учёта (cef\online.js), место (cef\place.js), спидометр (cef\cosmo.js)
         elseif eventName == "set_cef_mode" then
             -- [2026-12-21] Вкладка «CEF-Браузер» в /hudmenu. Мы внутри onSendPacket,
             -- поэтому только запоминаем; применение в processDeferredWindowActions().
@@ -7747,7 +7747,7 @@ HudApi = {
     -- выключение блока: снять HUD со страницы, интерфейс Аризоны вернётся сам
     remove = function()
         evalcef([[(function () {
-            ['__arizonaMenuDispose', '__arzStatsDispose', '__arzOnlineDispose', '__arizonaWidgetsDispose', '__arizonaRadarDispose', '__arizonaHudDispose'].forEach(function (n) {
+            ['__gtCosmoDispose', '__arizonaMenuDispose', '__arzStatsDispose', '__arzOnlineDispose', '__arizonaWidgetsDispose', '__arizonaRadarDispose', '__arizonaHudDispose'].forEach(function (n) {
                 try { if (typeof window[n] === 'function') window[n](); } catch (e) {}
                 window[n] = undefined;
             });

@@ -76,6 +76,9 @@ Telegram и ВКонтакте и не одобрен ими. Названия �
   списки SUBTLEX (Marc Brysbaert и соавторы, доступны свободно).
 * Значок двери в HUD: Material Icons, Google, лицензия Apache 2.0
   (https://www.apache.org/licenses/LICENSE-2.0).
+* Шрифт Saira внутри GomezTools/hud/cef/cosmo.bin: The Saira Project Authors
+  (https://github.com/Omnibus-Type/Saira), лицензия SIL Open Font License 1.1.
+  Её текст лежит в том же файле. На странице шрифт назван GomezSaira.
 * Идея анти-АФК и его команды: ArzAntiAFK 1.0, автор zukan,
   https://www.blast.hk/threads/260183. Код в GomezTools написан заново.
 * Расширение для жалоб выросло из Arizona RP Queue 3.1, с разрешения его автора.
@@ -135,7 +138,8 @@ trademarks belong to their owners.
 Parts made by others keep their own terms, which this license neither changes nor
 limits. They are listed above under «ЧУЖИЕ ЧАСТИ»: the word list
 GomezTools/call/words.bin is derived from wordfreq by Robyn Speer and is available
-under CC BY-SA 4.0, and the door icon of the HUD comes from Google's Material Icons
-under Apache 2.0.
+under CC BY-SA 4.0, the door icon of the HUD comes from Google's Material Icons
+under Apache 2.0, and the font Saira inside GomezTools/hud/cef/cosmo.bin is licensed
+under the SIL Open Font License 1.1 (its text is in the same file).
 
 If the two versions differ, the Russian one applies.

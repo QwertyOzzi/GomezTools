@@ -1,4 +1,4 @@
-# 1.11.1
+# 1.12
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -61,6 +61,8 @@ GomezTools/gov/init.lua
 GomezTools/gov/kf.lua
 GomezTools/gov/page.lua
 GomezTools/hud/ArizonaHUD.lua
+GomezTools/hud/cef/cosmo.bin
+GomezTools/hud/cef/cosmo.js
 GomezTools/hud/cef/hud.js
 GomezTools/hud/cef/online.js
 GomezTools/hud/cef/place.js
@@ -68,6 +70,7 @@ GomezTools/hud/cef/radar.js
 GomezTools/hud/cef/stats.js
 GomezTools/hud/cef/vector.js
 GomezTools/hud/cef/widgets.js
+GomezTools/hud/cosmo.lua
 GomezTools/hud/frames.lua
 GomezTools/hud/init.lua
 GomezTools/hud/online.lua
