@@ -264,6 +264,7 @@ function E.shutdown(quit)
         call('native', 'release', 'lines')
     end
     call('store', 'flush')
+    call('web', 'drop')
 end
 
 addEventHandler('onScriptTerminate', function(scr, quit)

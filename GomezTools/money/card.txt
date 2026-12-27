@@ -1,0 +1,62 @@
+<!-- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt -->
+<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+:root{color-scheme:light dark;--a:light-dark(#0796a8,#22dcec);--b:light-dark(#a5d8df,#1b616d);--r:light-dark(#d5495a,#ff7583);--q:light-dark(#efb9c0,#70444d);--g:light-dark(#2a9d57,#4fd08a);--t:var(--tg-theme-text-color);--h:var(--tg-theme-hint-color);--l:light-dark(rgba(0,0,0,.07),rgba(255,255,255,.08))}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:system-ui,sans-serif;font-size:14px;line-height:1.3;color:var(--t);padding:14px 14px 10px}
+.f{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.s{font-size:12px;color:var(--h)}
+.n{font-size:15px;font-weight:600;flex:1;overflow:hidden;white-space:nowrap}
+.big{font-weight:700;margin-top:10px;line-height:1.15;white-space:nowrap}
+.dot{width:8px;height:8px;border-radius:4px;background:var(--g)}
+.tab{font-size:13px;padding:5px 11px;border-radius:7px;color:var(--h)}
+.on{background:var(--l);color:var(--t)}
+.ch{display:flex;height:104px;margin-top:8px;position:relative}
+.z{position:absolute;left:0;right:0;top:80px;height:1px;background:var(--l)}
+.b{flex:1;padding:0 1.5px}
+.u{height:80px;display:flex;flex-direction:column;justify-content:flex-end}
+.u div{background:var(--a);border-radius:3px 3px 1px 1px}
+.d{padding-top:2px}
+.d div{background:var(--r);border-radius:1px 1px 3px 3px}
+.m .u div{background:var(--b)}.m .d div{background:var(--q)}
+.c{flex:1;background:var(--l);border-radius:9px;padding:7px 9px}
+.c div{font-size:15px;font-weight:600;margin-top:1px;white-space:nowrap}
+.k{display:flex;align-items:center;gap:9px;margin-top:8px}
+.kn{width:106px;overflow:hidden;white-space:nowrap}.kv{width:62px;text-align:right;font-weight:600;white-space:nowrap}
+.w{flex:1;height:6px;border-radius:3px;background:var(--l)}
+.w div{height:6px;border-radius:3px;background:var(--a)}
+.e{border-top:1px solid var(--l);margin-top:12px;padding-top:9px}
+</style></head><body><div id="o"></div><script>
+var W=window.TelegramWidget,o=document.querySelector('#o'),D,tab=0,sel=-1,was=0,DAYS=['Вс','Пн','Вт','Ср','Чт','Пт','Сб'];
+function es(x){return String(x).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
+function dots(v){return String(Math.round(Math.abs(v))).replace(/\B(?=(\d{3})+$)/g,'.')}
+function sign(v,p){return v<0?'-':p&&v>0?'+':''}
+function sh(v,p){var a=Math.abs(v),t=a>=1e9?(a/1e9).toFixed(a<1e10?2:a<1e11?1:0)+' ккк':a>=999500?(a/1e6).toFixed(a<9.95e6?1:0)+' кк':a>=1e4?Math.round(a/1e3)+' к':dots(a);return sign(v,p)+(a>=1e4?t.replace('.',','):t)}
+function row(c,x){return '<div class="'+c+'">'+x+'</div>'}
+function draw(){
+ var i,m=1,q=1,B=[],N=[],t='',s,live=D.v&&Date.now()/1e3-D.u<900,big=sign(D.n,1)+dots(D.n)+(D.x?' VC$':' $');
+ if(tab)for(i=0;i<7;i++){B[i]=[D.w[i][0]*D.q,D.w[i][1]*D.q];N[i]=DAYS[(D.y+i)%7]}
+ else{for(i=0;i<24;i++){B[i]=[0,0];N[i]=i+':00'}for(i=0;i<D.h.length;i++)B[D.h[i][0]]=[D.h[i][1]*D.q,D.h[i][2]*D.q]}
+ for(i=0;i<B.length;i++){m=Math.max(m,B[i][0]);q=Math.max(q,B[i][1])}
+ t+=row('f','<svg viewBox="0 0 168 168" width="20" height="20"><path style="fill:var(--t)" d="M127 18L65 18A47 47 0 0 0 18 65L18 103A47 47 0 0 0 65 150L103 150A47 47 0 0 0 149.9 106L101 106A9 9 0 0 1 101 88L159 88A9 9 0 0 1 168 97L168 103A65 65 0 0 1 103 168L65 168A65 65 0 0 1 0 103L0 65A65 65 0 0 1 65 0L127 0A9 9 0 0 1 127 18Z"/><path style="fill:var(--a)" d="M68 50L68 68A9 9 0 0 1 50 68L50 50A9 9 0 0 1 68 50ZM113 50L113 68A9 9 0 0 1 95 68L95 50A9 9 0 0 1 113 50Z"/></svg>'+row('n',es(D.t))+(live?row('dot',''):'')+row('s',es(D.v?(live?'в игре, ':'был в ')+D.d:D.d)));
+ t+='<div class="big" style="font-size:'+(big.length>16?24:big.length>14?27:31)+'px">'+big+'</div>';
+ for(i=0;i<D.p.length;i++)t+=row('s',es(D.p[i]));
+ s=sel<0?(tab?'доход по дням':'доход по часам'):N[sel]+': '+sh(B[sel][0]-B[sel][1],1);
+ t+='<div class="f" style="margin-top:12px"><div class="s" style="flex:1">'+s+'</div><div class="tab'+(tab?'':' on')+'" data-t="0" onclick="pick(0)">День</div><div class="tab'+(tab?' on':'')+'" data-t="1" onclick="pick(1)">Неделя</div></div>';
+ s=row('z','');
+ for(i=0;i<B.length;i++)s+='<div class="b'+(sel>=0&&sel!=i?' m':'')+'" data-b="'+i+'" onclick="pick(-1,'+i+')"><div class="u">'+(B[i][0]?'<div style="height:'+Math.max(3,Math.round(78*B[i][0]/m))+'px"></div>':'')+'</div><div class="d">'+(B[i][1]?'<div style="height:'+Math.max(2,Math.round(20*B[i][1]/Math.max(q,m/6)))+'px"></div>':'')+'</div></div>';
+ t+=row('ch',s);s='';
+ if(tab)for(i=0;i<7;i++)s+='<div class="s" style="flex:1;text-align:center">'+N[i]+'</div>';else s=row('s','0:00')+row('s','6:00')+row('s','12:00')+row('s','18:00')+row('s','24:00');
+ t+=row('f',s);s='';
+ for(i=0;i<3;i++)if(D.c.length>i)s+=row('c','<span class="s">'+['Пришло','Ушло','В час'][i]+'</span>'+row('',sh(D.c[i])));
+ t+='<div class="f" style="margin-top:12px">'+s+'</div>';
+ for(i=0;i<D.k.length;i++)t+=row('k',row('kn',es(D.k[i][0]))+row('w','<div style="width:'+Math.max(2,Math.min(100,Math.round(100*D.k[i][1]/D.k[0][1])))+'%"></div>')+row('kv',sh(D.k[i][1])));
+ s='';for(i=0;i<D.e.length;i++)s+=row('',es(D.e[i]));
+ if(s)t+=row('f e s',s);
+ o.innerHTML=t;
+}
+function pick(t,b){var n=Date.now();if(n-was<80)return;was=n;if(t<0)sel=sel==b?-1:b;else{tab=t;sel=-1}draw()}
+o.addEventListener('click',function(e){for(var x=e.target;x&&x!==o;x=x.parentNode)if(x.dataset){if(x.dataset.t)return pick(+x.dataset.t);if(x.dataset.b)return pick(-1,+x.dataset.b)}});
+function load(){D=JSON.parse(W.chatData);['p','h','c','k','e'].forEach(function(k){if(!D[k]||!D[k].length)D[k]=[]});draw()}
+W.onEvent('chatDataChanged',load);load();
+setInterval(function(){if(D.v)draw()},60000);
+</script></body></html>

@@ -67,4 +67,8 @@ function web.escape(text)
     return (tostring(text):gsub('[^%w%-%._~]', function(c) return ('%%%02X'):format(c:byte()) end))
 end
 
+-- web.post: большие запросы. Не вышло завести, значит, их просто нет, и Телеграм пишет по-старому.
+local ok, why = pcall(G.load, 'core/post', web)
+if not ok then U.log('большие запросы: ' .. tostring(why)) end
+
 return web

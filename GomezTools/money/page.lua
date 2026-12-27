@@ -665,6 +665,7 @@ end
 local KEEP = { { 'quarter', '3 месяца' }, { 'year', 'Год' }, { 'ever', 'Всегда' } }
 local HUD = { { 'net', 'Итог' }, { 'earn', 'Заработок' }, { 'in', 'Доход' }, { 'hour', 'В час' } }
 local COUNT = { { 'all', 'Всё' }, { 'earn', 'Только заработок' } }
+local LOOK = { { 'card', 'Карточка' }, { 'text', 'Текст' } }
 local sureAt -- когда нажали «Обнулить» в первый раз
 
 local function saveHint()
@@ -695,8 +696,13 @@ local function drawSettings()
     ui.stepper('Накопить', saveHint(), cfg, 'save', 0, 1000000, cfg.save < 1000 and 100 or cfg.save < 20000 and 500 or 5000,
         function(v) return v == 0 and 'Нет' or M.short(v * 1e6) end)
 
-    ui.section('Отчёт и хранение')
-    ui.bool('Итог дня в Телеграм', M.canReport() and 'В 23:55, а если игра спит или закрыта, то когда вернёшься' or 'Сначала подключи бота во вкладке «Зовут»', cfg, 'report')
+    ui.section('Телеграм')
+    ui.bool('Итог дня', M.canReport() and 'В 23:55, а если игра спит или закрыта, то когда вернёшься' or 'Сначала подключи бота во вкладке «Зовут»', cfg, 'report')
+    ui.choice('Вид', cfg.look == 'text' and 'Заголовок и таблица. Подойдёт и старому Телеграму' or 'График по часам и за неделю прямо в сообщении. Телеграм нужен свежий', LOOK, cfg, 'look')
+    if cfg.look ~= 'text' then ui.bool('Карточка «Сегодня»', 'Одна на день, приходит без звука и сама обновляется, пока ты в игре. Придёт итог, она удалится', cfg, 'live') end
+    if M.canReport() and chosen() and ui.action('Посмотреть сейчас', M.card.said or 'Пришлёт сегодняшний день, как он есть', 'Прислать') then M.card.now(chosen()) end
+
+    ui.section('Хранение')
     if ui.choice('Хранить журнал', 'Лежит у тебя в data\\money, наружу ничего не уходит', KEEP, cfg, 'keep') then M.trim() end
     if ui.action('Папка с журналом', 'Операции по месяцам, открываются Блокнотом', 'Открыть') then G.win.open(G.win.ansiToUtf8(G.store.folder) .. '\\money') end
     local sure = sureAt and os.clock() - sureAt < 4

@@ -1,4 +1,4 @@
-# 1.14.2
+# 1.14.3
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -29,6 +29,7 @@ GomezTools/core/net.lua
 GomezTools/core/overlay.lua
 GomezTools/core/plates.lua
 GomezTools/core/playtime.lua
+GomezTools/core/post.lua
 GomezTools/core/restart.lua
 GomezTools/core/snow.lua
 GomezTools/core/store.lua
@@ -93,6 +94,8 @@ GomezTools/hud/winter.bin
 GomezTools/hud/winter_scene.lua
 GomezTools/hud/winter_shaders.txt
 GomezTools/money/book.lua
+GomezTools/money/card.lua
+GomezTools/money/card.txt
 GomezTools/money/init.lua
 GomezTools/money/page.lua
 GomezTools/money/stats.lua
