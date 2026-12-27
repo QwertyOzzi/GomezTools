@@ -10,6 +10,7 @@ local max, min, floor, ceil = math.max, math.min, math.floor, math.ceil
 local cars = {}
 -- list: { model, plate, name, title, top, sure, seen, hp, used }
 --   name как машину зовёт игра, title как назвал ты; sure: предел измерили на ней самой, а не взяли у такой же
+--   sign, stock: каким был хендлинг модели, когда мерили. Обновление его поменяло: предел пересчитаем и проверим
 local book = G.store.section('cars', { list = {} })
 
 cars.KMH = 179.28625 / 50 -- та же скорость, что считает hud.js
@@ -48,7 +49,7 @@ local function nameOf(model)
 end
 
 local function usual(one) return base.about(one.model).name or one.name end -- название, пока ты не дал своё
-function cars.title(one) return one.title or usual(one) or 'ID ' .. one.model end
+function cars.title(one) return one.title or usual(one) or hud.handling.about(one.model).file or 'ID ' .. one.model end
 
 -- Запись об этой машине. Второе: такая же модель, у которой можно взять числа для начала.
 local function find(model, plate)
@@ -81,6 +82,12 @@ end
 
 -- Предела ещё нет, а в общей базе он есть: начинаем с него и проверим на ходу. Уже ехал быстрее: база не поможет.
 local function begin(one)
+    local file = hud.handling.about(one.model)
+    if one.top and one.sign and file.sign and one.sign ~= file.sign then
+        if one.stock and file.stock then one.top = floor(one.top * file.stock / one.stock + 0.5) end
+        one.sure, one.seen, one.changed = false, min(one.seen or 0, one.top), true
+    end
+    one.sign, one.stock = file.sign or one.sign, file.stock or one.stock
     local top = not one.top and base.top(one.model)
     if top and top >= (one.seen or 0) then one.top, one.sure = top, false end
 end
@@ -92,7 +99,7 @@ local ride
 cars.now = nil -- что знаем о машине, которую ты ведёшь: { top конец шкалы, known, hp, one }
 
 local function settle(one, mean)
-    one.top, one.sure = floor(mean + 0.5), true
+    one.top, one.sure, one.changed = floor(mean + 0.5), true, nil
     one.seen = one.top
     G.store.save()
     G.toast.show(('Запомнил машину «%s»: до %d км/ч'):format(cars.title(one), one.top), 'ok', 4)
@@ -133,10 +140,12 @@ local function sample(car, dt, speed)
     ride.window = { time = 0, way = 0, steer = 0 }
 end
 
--- Конец шкалы. Пока предел не известен, он чуть впереди лучшей скорости и растёт ступеньками.
+-- Конец шкалы. Пока предел не известен, он чуть впереди лучшей скорости и растёт ступеньками. Знаем сток: сразу даём
+-- запас на тюнинг, но и это не потолок.
 local function scale(one)
     if one and one.top and (one.sure or one.top >= one.seen) then return one.top, true end
-    return max(FIRST, ceil((one and max(one.seen, one.top or 0) or 0) * 1.06 / 20) * 20), false
+    local stock = one and base.stock(one.model)
+    return max(stock and floor(stock * hud.handling.TUNED) or FIRST, ceil((one and max(one.seen, one.top or 0) or 0) * 1.06 / 20) * 20), false
 end
 
 local function leave()
@@ -213,7 +222,7 @@ function cars.rename(one, title)
 end
 
 function cars.again(one)
-    one.top, one.sure, one.seen, one.hp = nil, false, 0, 0
+    one.top, one.sure, one.seen, one.hp, one.changed = nil, false, 0, 0, nil
     if ride then ride.means = {} end
     G.store.save()
 end

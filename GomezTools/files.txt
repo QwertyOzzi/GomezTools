@@ -81,6 +81,7 @@ GomezTools/hud/cosmo_scene.lua
 GomezTools/hud/cosmo_shaders.txt
 GomezTools/hud/d3d.lua
 GomezTools/hud/frames.lua
+GomezTools/hud/handling.lua
 GomezTools/hud/init.lua
 GomezTools/hud/online.lua
 GomezTools/hud/page.lua

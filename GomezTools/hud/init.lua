@@ -12,6 +12,7 @@ local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true,
     speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo или winter, см. cosmo.lua
     winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} } }) -- shooting, tested и skip: съёмка машины
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
+hud.handling = G.load('hud/handling') -- хендлинг игры: сток каждой модели
 hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
 local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос» и «Зима»
