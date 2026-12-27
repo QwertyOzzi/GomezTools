@@ -56,15 +56,15 @@ end
 -- Предел словами: число, откуда оно, цвет.
 local function speed(one)
     if one.sure then return tostring(one.top), 'предел', 'text' end
-    if one.top and one.top >= one.seen then return tostring(one.top), one.top == base.top(one.model) and 'из базы, проверю' or 'как у такой же, проверю', 'text2' end
+    if one.top and one.top >= one.seen then return tostring(one.top), one.changed and 'хендлинг обновился, проверю' or one.top == base.top(one.model) and 'из базы, проверю' or 'как у такой же, проверю', 'text2' end
     if one.seen > 0 then return tostring(one.seen), 'пока быстрее не ехал', 'warn' end
     return '-', 'ещё не знаю', 'text3'
 end
 
 local function common(model)
-    local one = base.about(model)
-    if not one.stock and not one.best then return 'нет', 'text3' end
-    return ('%s / %s'):format(one.stock or '-', one.best or '-'), 'text2'
+    local one, stock = base.about(model), base.stock(model)
+    if not stock and not one.best then return 'нет', 'text3' end
+    return ('%s / %s'):format(stock or '-', one.best or '-'), 'text2'
 end
 
 local news, newsId = {}, nil -- чем можно поделиться: { по порядку }, а по номеру модели сама строка
@@ -127,7 +127,7 @@ local function drawNow()
     ui.text(left, ty + 14 * S, said, 'text', 'small')
     local last = now.known and ('%d: спидометр на пределе'):format(now.top) or 'предел ещё не знаю, разгонись до упора'
     right(edge, ty + 14 * S, last, 'text2', 'small')
-    local stock = base.about(now.model).stock
+    local stock = base.stock(now.model)
     if stock and stock < now.top then
         local px, text = left + track * stock / now.top, 'сток ' .. stock
         local tw = ui.measure(text, 'small')
@@ -158,10 +158,12 @@ local function pick()
     end
     local own = {}
     for _, one in ipairs(cars.all()) do own[one.model] = own[one.model] or one end
-    for model, one in pairs(base.list) do
-        local name = one.name or 'ID ' .. model
-        if fits(name, model) then rows[#rows + 1] = { model = model, name = name, own = own[model], top = base.top(model) or 0 } end
+    local function put(model)
+        local name = base.about(model).name or hud.handling.about(model).file or 'ID ' .. model
+        if fits(name, model) then rows[#rows + 1] = { model = model, name = name, own = own[model], top = base.top(model) or base.stock(model) or 0 } end
     end
+    for model in pairs(base.list) do put(model) end
+    for model in pairs(hud.handling.models) do if not base.list[model] then put(model) end end
     table.sort(rows, function(a, b) -- самые быстрые сверху, потом те, чьей скорости ещё не знаем
         if a.top ~= b.top then return a.top > b.top end
         if a.name ~= b.name then return a.name < b.name end
@@ -210,7 +212,7 @@ local function drawRow(row, x, y, w, now)
     else
         local text, color = common(row.model)
         right(x + w - 110 * S, y + 14 * S, text, color, 'mono')
-        local hp = one and one.hp > 0 and one.hp or not one and base.about(row.model).hp
+        local hp = mine and mine.hp > 0 and mine.hp or not one and base.about(row.model).hp
         right(x + w, y + 14 * S, hp and tostring(hp) or '-', hp and 'text2' or 'text3', 'mono')
     end
 
@@ -252,7 +254,7 @@ local function drawList()
     x, y, w = ui.place()
     ui.text(x, y + 6 * S, 'Машина', 'text3', 'small')
     right(x + w - 270 * S, y + 6 * S, 'Твоя, км/ч', 'text3', 'small')
-    right(x + w - 110 * S, y + 6 * S, 'В базе, сток / тюнинг', 'text3', 'small')
+    right(x + w - 110 * S, y + 6 * S, 'Сток / тюнинг', 'text3', 'small')
     right(x + w, y + 6 * S, 'HP', 'text3', 'small')
     local at, current = y + 26 * S, cars.now and cars.now.one
     for i = 1, min(#list, limit) do
@@ -276,11 +278,18 @@ end
 local shared -- что ответили на «Открыть GitHub»: { text, at }
 
 local function drawGitHub()
-    ui.section('База на GitHub')
+    ui.section('Откуда числа')
     local count = ('машин: %d'):format(base.count)
     local state = base.trouble or base.asking and 'Спрашиваю…'
         or base.cfg.github and base.at > 0 and ('Обновил %s в %s, %s'):format(when(base.at), os.date('%H:%M', base.at), count) or 'Сейчас та, что пришла с тулсом, ' .. count
     if ui.bool('Брать базу с GitHub', 'Раз в день, только названия и числа. ' .. state, base.cfg, 'github') then base.switched() end
+
+    local file = hud.handling
+    if file.count > 0 then
+        ui.value('Хендлинг игры', ('Отсюда сток каждой машины. Читаю заново при каждом запуске%s'):format(file.at and ', файл от ' .. os.date('%d.%m.%Y', file.at) or ''), 'машин: ' .. file.count, 'text2')
+    else
+        ui.value('Хендлинг игры', 'Нужны handling.cfg и vehicles.ide в папке игры arizona. Без них сток беру из базы', 'не нашёл', 'warn')
+    end
 
     local rest = 0
     for _, row in ipairs(fresh()) do if not row.told then rest = rest + 1 end end

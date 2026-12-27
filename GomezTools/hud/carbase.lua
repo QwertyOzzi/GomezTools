@@ -74,11 +74,11 @@ if not (cfg.github and take(U.fs.read(FILE), cfg.at)) then take(U.fs.read(G.root
 local NOTHING = {}
 function base.about(model) return base.list[model] or NOTHING end
 
--- Предел для начала, пока своего не намерили: с тюнингом, а если его нет, то сток.
-function base.top(model)
-    local one = base.about(model)
-    return one.best or one.stock
-end
+-- Предел для начала, пока своего не намерили: лучшее, что видели с тюнингом. Сток пределом не бывает.
+function base.top(model) return base.about(model).best end
+
+-- Сток модели: из хендлинга игры, он всегда свежий, а если модели там нет, то измеренный из базы.
+function base.stock(model) return hud.handling.about(model).stock or base.about(model).stock end
 
 ------------------------------------------------------------------------- скачать
 
@@ -139,8 +139,15 @@ function base.fresh(list)
     for model, m in pairs(models) do
         local common = base.about(model)
         local known = common.best or common.stock
-        local fast = (not known or m.high > known * 1.02) and m.high or nil
-        local slow = known and m.low < (common.stock or known) * 0.92 and m.low or nil -- такая же, но медленнее: похоже на сток
+        local factory = hud.handling.about(model).stock
+        local fast, slow
+        if factory then -- хендлинг подсказывает, где сток, а где уже тюнинг
+            slow = m.low <= factory * 1.04 and (not common.stock or math.abs(m.low - common.stock) > common.stock * 0.04) and m.low or nil
+            fast = m.high > factory * 1.04 and m.high > (common.best or 0) * 1.02 and m.high or nil
+        else
+            fast = (not known or m.high > known * 1.02) and m.high or nil
+            slow = known and m.low < (common.stock or known) * 0.92 and m.low or nil -- такая же, но медленнее: похоже на сток
+        end
         local hp = m.hp >= 100 and m.hp <= 60000 and m.hp or nil
         local name = common.name or m.own and base.plain(U.trim(m.own)) and U.trim(m.own) or ''
         local row = { model = model, name = name, stock = slow, best = fast, hp = hp, new = not known, faster = known and fast ~= nil }
