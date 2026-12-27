@@ -67,14 +67,14 @@ function call.awake()
 end
 
 local sentAt = {}
-local function toTelegram(item, text)
+local function toTelegram(item, html, text)
     if not cfg.telegram or not telegram.ready() then return end
     local now = os.clock()
     while sentAt[1] and now - sentAt[1] > 60 do table.remove(sentAt, 1) end
     if #sentAt >= PER_MINUTE then return end
     sentAt[#sentAt + 1] = now
     item.sent = 'отправляю в Телеграм…'
-    telegram.send(text, function(ok) item.sent, item.failed = ok and 'ушло в Телеграм' or 'Телеграм не ответил', not ok end)
+    telegram.rich(html, text, function(ok) item.sent, item.failed = ok and 'ушло в Телеграм' or 'Телеграм не ответил', not ok end)
 end
 
 local function signature()
@@ -102,9 +102,32 @@ end
 local missed      -- звали, пока игра свёрнута: окно покажем, когда вернёшься
 local late = {}   -- звали, пока игра спала: если она проснулась сама, а тебя всё ещё нет, напишем
 
+-- Что писали люди до этого: самой строки с окликом тут нет, она уже в цитате.
+local function before(count, skip)
+    local list, all = {}, G.lines.recent(40)
+    for i = #all, 1, -1 do
+        local said = G.lines.speaker(all[i].text)
+        if said and not (skip and said.nick == skip.nick and said.text == skip.text) then
+            table.insert(list, 1, ('<p><b>%s:</b> %s</p>'):format(telegram.html(said.nick), telegram.html(said.text)))
+            if #list >= count then break end
+        end
+    end
+    return table.concat(list)
+end
+local function fold(title, inside) return inside ~= '' and ('<details><summary>%s</summary>%s</details>'):format(title, inside) or '' end
+
+-- Текст с подсвеченным именем: from и to это байты слова, на которое отозвались.
+local function marked(item)
+    local text, from, to = item.text, item.from, item.to
+    if not from or not to or from < 1 or to < from then return telegram.html(text) end
+    return ('%s<mark>%s</mark>%s'):format(telegram.html(text:sub(1, from - 1)), telegram.html(text:sub(from, to)), telegram.html(text:sub(to + 1)))
+end
+
 local function write(item)
     local head, tail = ('<b>Тебя зовут, %s</b>\n<b>%s</b>: '):format(item.where, telegram.html(item.nick)), '\n' .. signature()
-    toTelegram(item, head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
+    local server = account.server ~= '' and ', ' .. telegram.html(account.server) or ''
+    toTelegram(item, ('<h4>Тебя зовут, %s</h4><blockquote><b>%s</b><br>%s<cite>%s, %s%s</cite></blockquote>%s'):format(item.where, telegram.html(item.nick), marked(item),
+        item.time, telegram.html(account.nick or ''), server, fold('Что было до этого', item.before or '')), head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
 end
 
 local function alarm(item)
@@ -146,6 +169,7 @@ local function heard(_, _, item)
         item.from, item.to, item.word, item.as, item.exact = hit.from, hit.to, hit.word, hit.as, hit.exact
         item.tag = item.text:sub(hit.from - 1, hit.from - 1) == '@' or nil
     end
+    if cfg.telegram and (away() or cfg.always) then item.before = before(4, item) end -- сейчас, а не когда соберёмся писать
     alarm(item)
 end
 G.lines.on('call', heard)
@@ -169,7 +193,14 @@ account.on('call', 'leave', function()
     if cfg.blink then G.win.flash() end
     sound(cfg.volume)
     local head, tail = '<b>Выкинуло с сервера</b>\n', '\n' .. signature()
-    toTelegram(item, head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
+    local rows = { { 'Кем играл', telegram.html(account.nick or '') } }
+    if account.server ~= '' then rows[2] = { 'Сервер', telegram.html(account.server) } end
+    local money = G.byId.money
+    if money and money.running and money.visit then for _, row in ipairs(money.visit(account.nick, account.server)) do rows[#rows + 1] = row end end
+    for i, row in ipairs(rows) do rows[i] = ('<tr><td>%s</td><td align="right"><b>%s</b></td></tr>'):format(row[1], row[2]) end
+    local html = {}
+    for _, line in ipairs(G.lines.recent(5)) do html[#html + 1] = '<p>' .. telegram.html(line.text) .. '</p>' end
+    toTelegram(item, ('<h4>Выкинуло с сервера</h4><table bordered striped>%s</table>%s'):format(table.concat(rows), fold('Последнее в чате', table.concat(html))), head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
 end)
 
 local page = G.load('call/page', call)

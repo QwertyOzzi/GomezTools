@@ -11,9 +11,10 @@ local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 
 -- count: что считать, 'all' каждую перемену денег на руках или 'earn' только заработок, см. stats.lua.
 -- goal: цель на день и save: накопить, обе в миллионах. taught: чему научили кнопкой «Назвать».
+-- report: итог дня в Телеграм, look: карточкой ('card') или текстом, live и cards: карточка «Сегодня», см. card.lua.
 -- check: сумма в банковском чеке уже вместе с прибавкой ('after') или ещё без неё ('before'), узнаём сами.
 local cfg = G.store.section('money', { count = 'all', own = true, small = 1000, hud = 'net', goal = 0, save = 0,
-    report = true, reported = '', keep = 'year', taught = {}, imported = false, check = '' })
+    report = true, reported = '', look = 'card', live = true, cards = {}, keep = 'year', taught = {}, imported = false, check = '' })
 cfg.bank = nil -- настройка из 1.11, вместо неё count
 local M = { cfg = cfg, title = 'Заработок', about = 'Журнал денег: откуда пришли, куда ушли и сколько в час', interval = 0.1 }
 
@@ -524,7 +525,11 @@ local function close()
     refresh()
 end
 
-account.on('money', 'leave', close)
+account.on('money', 'leave', function()
+    local one = M.current()
+    close()
+    M.card.left(one)
+end)
 account.on('money', 'spawn', function() spawned = os.clock() end)
 
 -- «Считать» и «Не считать». Когда считаем только заработок, банк, переводы себе и «Без тулса» в него не идут сами по
@@ -678,9 +683,6 @@ end
 
 ---------------------------------------------------------------------- итог дня в Телеграм
 
-local function telegram() return G.byId.call and G.byId.call.telegram end
-function M.canReport() local bot = telegram() return bot ~= nil and bot.ready() end
-
 local function hoursText(seconds)
     local minutes = floor(seconds / 60)
     return minutes >= 60 and ('%d ч %02d мин'):format(floor(minutes / 60), minutes % 60) or ('%d мин'):format(minutes)
@@ -697,49 +699,15 @@ function M.short(value) -- 497908630 -> 498 кк
     return (value < 0 and '-' or '') .. text
 end
 
-local function reportText(day)
-    local bot, text = telegram(), nil
-    for _, one in pairs(book.books) do
-        if one.days[day] then
-            local r = stats.period(one, 'day', day)
-            if r.count > 0 or r.net ~= 0 then
-                local tail = one.vc and ' VC$' or '$'
-                text = text or { ('<b>Итог дня, %s</b>'):format(stats.dayShort(day)) }
-                text[#text + 1] = ('\n<b>%s%s</b>  %s, %s'):format(M.sum(r.net):gsub('%$$', ''), tail, bot.html(one.nick), bot.html(one.server))
-                text[#text + 1] = ('пришло %s, ушло %s'):format(U.dots(r.income) .. tail, U.dots(r.spent) .. tail)
-                if r.aside ~= 0 then text[#text + 1] = ('на счёт в банке %s'):format(M.sum(r.aside):gsub('%$$', '') .. tail) end
-                if r.earned ~= r.net then text[#text + 1] = ('заработал %s, без своих денег из банка'):format(M.sum(r.earned):gsub('%$$', '') .. tail) end
-                if r.hourly then text[#text + 1] = ('играл %s, в час %s'):format(hoursText(r.played), M.short(r.hourly)) end
-                if r.from[1] then text[#text + 1] = ('больше всего: %s, %s'):format(words.kind(r.from[1][1]).name, M.short(r.from[1][2])) end
-                local all, inside = book.wealth(one)
-                if all > 0 then text[#text + 1] = ('сейчас есть %s%s'):format(M.short(all), inside > 0 and ', из них в банке ' .. M.short(inside) or '') end
-            end
-        end
-    end
-    return text and table.concat(text, '\n')
+-- За один заход: для сообщения «Выкинуло с сервера». Строки таблицы { что, сколько }.
+function M.visit(nick, server)
+    local one = book.books[book.key(plain(nick), server)]
+    if not one or not one.login then return {} end
+    local r = stats.period(one, 'login')
+    return { { 'Отыграл за заход', hoursText(r.played) }, { 'Заработал за заход', M.sum(r.net, one.vc) } }
 end
 
-local nextReport, sending = 0, false
-local function report(now)
-    if now < nextReport or sending then return end
-    nextReport = now + 20
-    if not cfg.report or not M.canReport() then return end
-    local clock = os.date('*t')
-    local day = clock.hour == 23 and clock.min >= 55 and book.day() or stats.shift(book.day(), -1)
-    if cfg.reported == '' then cfg.reported = stats.shift(book.day(), -1) G.store.save() end -- только включили: за вчера уже не шлём
-    if cfg.reported >= day then return end
-    local text = reportText(day)
-    local function done()
-        cfg.reported = day
-        G.store.save()
-    end
-    if not text then return done() end
-    sending = true
-    telegram().send(text, function(ok)
-        sending = false
-        if ok then done() else nextReport = os.clock() + 300 end
-    end)
-end
+M.card = G.load('money/card', M) -- итог дня и карточка «Сегодня»
 
 ------------------------------------------------------------------------- выгрузка
 
@@ -792,7 +760,7 @@ function M.tick(now)
     end
     if day ~= book.day() then day = book.day() refresh() book.touch() end
     show(now)
-    report(now)
+    M.card.tick(now)
     book.flush(now)
 end
 

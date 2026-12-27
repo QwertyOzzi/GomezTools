@@ -41,8 +41,10 @@ local waitTill, nextLook, busy = 0, 0, false
 -- Первое сообщение от бота: по нему видно, что всё подключилось. done(ok, почему)
 local function greet(title, done)
     local asleep = G.account.online and not call.awake()
-    telegram.send(('<b>GomezTools %s</b>\nСюда придёт, если тебя зовут, а игра свёрнута.%s'):format(title,
-        asleep and '\nСейчас анти-АФК выключен: свёрнутая игра спит, и я молчу.' or ''), function(ok, reason)
+    local sleeping = 'Сейчас анти-АФК выключен: свёрнутая игра спит, и я молчу.'
+    telegram.rich(('<h4>GomezTools %s</h4><p>Сюда придёт:</p><ul><li>если тебя зовут, а игра свёрнута</li><li>если выкинуло с сервера</li><li>итог дня по деньгам</li></ul>%s'):format(title,
+        asleep and '<blockquote>' .. sleeping .. '</blockquote>' or ''), ('<b>GomezTools %s</b>\nСюда придёт, если тебя зовут, а игра свёрнута.%s'):format(title,
+        asleep and '\n' .. sleeping or ''), function(ok, reason)
         if ok then
             secret.hello = 'yes'
             G.store.save('secrets')
@@ -122,6 +124,43 @@ end
 --------------------------------------------------------------------- отправка
 
 function telegram.html(text) return (text:gsub('[&<>]', { ['&'] = '&amp;', ['<'] = '&lt;', ['>'] = '&gt;' })) end
+
+-- Большой запрос. done(ответ) или done(nil, почему, gone). gone: Телеграм мог его и выполнить, только не ответил.
+local function post(method, params, done)
+    if not G.web.post then return done(nil, 'нечем отправить', false) end
+    params.chat_id = secret.chat
+    G.web.post('call', ('https://api.telegram.org/bot%s/%s'):format(secret.token, method), 'application/json; charset=utf-8', U.json.encode(params), function(body, gone)
+        local data = body and U.json.decode(body)
+        if type(data) ~= 'table' then return done(nil, 'Телеграм не ответил. Проверь интернет', gone) end
+        if data.ok ~= true then
+            local why = tostring(data.description or data.error_code)
+            U.log(('телеграм, %s: %s'):format(method, why))
+            return done(nil, 'Телеграм: ' .. why, false)
+        end
+        done(data.result)
+    end)
+end
+
+-- Сообщение с заголовком, цитатой и таблицей. Телеграм такого не принял или нечем отправить: уйдёт plain, как раньше.
+function telegram.rich(html, plain, done)
+    if not telegram.ready() then return end
+    post('sendRichMessage', { rich_message = { html = html, skip_entity_detection = true } }, function(result, reason, gone)
+        if not result and not gone then return telegram.send(plain, done) end
+        if done then done(result ~= nil, reason) end
+    end)
+end
+
+-- Карточка: страница, которую Телеграм рисует прямо в сообщении. data: её числа, их можно потом поменять. quiet: без
+-- звука. done(номер сообщения) или done(nil, почему, gone)
+function telegram.card(html, data, caption, quiet, done)
+    if not telegram.ready() then return end
+    post('sendWidget', { html = html, chat_data = data, caption = caption, disable_notification = quiet or nil }, function(result, reason, gone)
+        local id = type(result) == 'table' and tonumber(result.message_id)
+        done(id or nil, reason or 'Телеграм ответил непонятно', gone)
+    end)
+end
+function telegram.change(id, data, done) post('editMessageWidgetData', { message_id = id, chat_data = data }, done) end
+function telegram.remove(id) if telegram.ready() then post('deleteMessage', { message_id = id }, function() end) end end
 
 -- text: с разметкой <b> и <i>. done(true) или done(false, почему)
 function telegram.send(text, done)
