@@ -1,4 +1,4 @@
-# 1.13
+# 1.14
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -80,10 +80,14 @@ GomezTools/hud/cosmo_draw.lua
 GomezTools/hud/cosmo_scene.lua
 GomezTools/hud/cosmo_shaders.txt
 GomezTools/hud/d3d.lua
+GomezTools/hud/dials.lua
 GomezTools/hud/frames.lua
 GomezTools/hud/init.lua
 GomezTools/hud/online.lua
 GomezTools/hud/page.lua
+GomezTools/hud/sakura.bin
+GomezTools/hud/sakura_scene.lua
+GomezTools/hud/sakura_shaders.txt
 GomezTools/hud/winter.bin
 GomezTools/hud/winter_scene.lua
 GomezTools/hud/winter_shaders.txt

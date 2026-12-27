@@ -28,6 +28,7 @@ updater.site = 'https://github.com/' .. REPO
 local NEWS_URL = 'https://raw.githubusercontent.com/' .. REPO .. '/main/GomezTools/NEWS.md'
 local ZIP_URL = 'https://codeload.github.com/' .. REPO .. '/zip/refs/heads/main'
 local ASK, ASK_OPEN = 6 * 3600, 600 -- сек между вопросами: сам по себе и когда открыта страница
+local MOST = 134217728 -- больше столько распакованного не берём. До 1.13 было 32 МБ, см. PROJECT_MAP.md
 local TYPES = { lua = true, js = true, md = true, txt = true, ps1 = true, c = true, bin = true }
 
 if cfg.version ~= G.version then
@@ -94,7 +95,7 @@ local function open(path, data)
                 return nil, 'внутри есть лишнее: ' .. item.name
             end
             total = total + item.size
-            if #pack.files >= 400 or total > 33554432 then return nil, 'он слишком большой' end
+            if #pack.files >= 400 or total > MOST then return nil, 'он слишком большой' end
             pack.files[#pack.files + 1] = item
             if item.name == LOADER then pack.loader = item end
             if item.name == 'GomezTools/NEWS.md' then pack.newsItem = item end

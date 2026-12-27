@@ -9,12 +9,13 @@ local ffi = require 'ffi'
 local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true, hosts = {},
     banner = { view = 'full', hide = false, corner = 'full' }, -- вид онлайна на экране; corner: чей угол записан в месте баннера
     smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
-    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo или winter, см. cosmo.lua
-    winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} } }) -- shooting, tested и skip: съёмка машины
+    speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo, winter или sakura, см. cosmo.lua
+    winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} }, -- car, shooting, tested и skip: съёмка машины
+    sakura = { power = 'mid', trial = false, proven = '' } })
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
 hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
-local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос» и «Зима»
+local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос», «Зима» и «Сакура»
 hud.cosmo = cosmo
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
@@ -467,7 +468,7 @@ function hud.state()
     if state then -- это храним мы, а не двигатель
         state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
         state.speedoKind, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense
-        state.winterPower, state.winterCar = cfg.winter.power, cfg.winter.car
+        state.winterPower, state.sakuraPower, state.myCar = cfg.winter.power, cfg.sakura.power, cfg.winter.car
     end
     return state
 end
@@ -479,7 +480,7 @@ function hud.setLook(field, value)
     hud.call(function(env) env.HudApi.js(lookCode()) end, true)
 end
 function hud.showLook(size, speedo)
-    hud.shownSpeedo = speedo -- «Космос» и «Зиму» рисует не страница, им число нужно здесь
+    hud.shownSpeedo = speedo -- «Космос», «Зиму» и «Сакуру» рисует не страница, им число нужно здесь
     hud.call(function(env) env.HudApi.js(lookCode(size, speedo)) end, true)
 end
 

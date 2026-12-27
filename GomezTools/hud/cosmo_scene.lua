@@ -14,11 +14,11 @@ local scene = { draw = draw }
 local TOP = 650
 local CALM = 480 -- выше не поднимаемся, пока предел машины не известен: вдруг она едет вдвое быстрее
 
--- top предел машины, warp 0..1 сила эффектов, hyper 0..1 предел, flash короткая вспышка, red тормоз, bend и bank поворот, thrust двигатели,
+-- roll и tumble сколько накувыркались камни, top предел машины, warp 0..1 сила эффектов, hyper 0..1 предел, flash короткая вспышка, red тормоз, bend и bank поворот, thrust двигатели,
 -- left и right лампы поворотников, escort сколько секунд назад стартовала пара истребителей, way пройденный путь
 local S
 function scene.reset()
-    S = { t = S and S.t or 0, v = 0, u = 0, top = S and S.top or TOP, acc = 0, way = S and S.way or 0, warp = 0, hyper = 0, flash = 0, red = 0, bend = 0, bank = 0,
+    S = { t = S and S.t or 0, roll = S and S.roll or 0, tumble = S and S.tumble or 0, v = 0, u = 0, top = S and S.top or TOP, acc = 0, way = S and S.way or 0, warp = 0, hyper = 0, flash = 0, red = 0, bend = 0, bank = 0,
         thrust = 0.12, left = 0, right = 0, blink = 0, zone = 0, escort = 99 }
     scene.S, scene.debris = S, {}
 end
@@ -85,6 +85,7 @@ function scene.step(dt, car, keys, fx)
     local both = car.left and car.right
     local turn = both and 0 or car.right and 1 or car.left and -1 or 0
     local k = part(S.u / TOP)
+    S.roll, S.tumble = S.roll + dt * (3 + 5 * k), S.tumble + dt * (1.5 + 4 * k)
     if k > 0 then S.way = S.way + dt * (0.03 + 0.5 * pow(k, 1.05)) * part(S.v / 18) end
     S.red = S.red + ((brake and S.v > 2 and 1 or 0) - S.red) * toward(7)
     S.bend = S.bend + (keys.steer * part(S.v / 90) - S.bend) * toward(1.4)
@@ -204,7 +205,7 @@ local function effects(w, h, at, fx, dense, zones)
             a = a * over(x / w, y / h, r / h / 2)
             local angle = o.angle + S.t * 0.3 * o.spin
             local way, L = atan2(dy, dx) - angle, min(0.45, (0.04 + 0.42 * k) * sqrt(dx * dx + dy * dy) * h * 0.03 / r)
-            draw.sprite(0, x, y, r * 2, r * 2, angle, rockCell(o.kind, o.frame + S.t * (3 + 5 * k) * o.spin), 1.2, 1.2, 1.25, a, cos(way) * L, sin(way) * L)
+            draw.sprite(0, x, y, r * 2, r * 2, angle, rockCell(o.kind, o.frame + S.roll * o.spin), 1.2, 1.2, 1.25, a, cos(way) * L, sin(way) * L)
             if o.kind == 1 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 1, 0.3, 0.05, a * 0.28, 0, 0, dense)
             elseif o.kind == 2 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 0.1, 0.55, 1, a * 0.28, 0, 0, dense) end
         end
@@ -343,7 +344,7 @@ local function cluster(w, h, at, car)
         local r = (0.05 + 0.11 * o.size) / d * 390
         local x, y = 1800 * (0.5 - S.bend * 0.04) + o.x / d * 780 * 0.42, 780 * 0.47 + o.y / d * 780 * 0.42
         if r > 3 and x > -r and x < 1800 + r then
-            draw.sprite(10, x, y, r * 2, r * 2, o.angle, rockCell(o.kind, o.frame + S.t * (1.5 + 4 * k) * o.spin), 1.2, 1.2, 1.25, smooth(1, 0.88, z), 0, 0, 0,
+            draw.sprite(10, x, y, r * 2, r * 2, o.angle, rockCell(o.kind, o.frame + S.tumble * o.spin), 1.2, 1.2, 1.25, smooth(1, 0.88, z), 0, 0, 0,
                 hr * 0.25, hg * 0.25, hb * 0.25, part(d * 0.22 - 0.05))
         end
     end

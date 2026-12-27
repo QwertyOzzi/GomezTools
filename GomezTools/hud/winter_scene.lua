@@ -23,11 +23,12 @@ local POWER = {
 
 -- k скорость в долях предела этой машины, wind сила ветра, heat близко к пределу, red тормоз, flash вспышка, bend поворот,
 -- left и right лампы поворотников, cap сколько снега на крыше, fin насколько раскрыты плавники, way путь для пейзажа,
--- far путь навстречу, wheel сколько накрутили колёса, show насколько появилась машина, top предел машины
+-- far путь навстречу, wheel сколько накрутили колёса, show насколько появилась машина, top предел машины,
+-- wave и fall время огоньков и снега за стеклом: на ходу они идут иначе
 local S
 function scene.reset()
     S = { t = S and S.t or 0, v = 0, k = 0, acc = 0, wind = 0, heat = 0, red = 0, flash = 0, bend = 0, left = 0, right = 0, blink = 0,
-        cap = 1, fin = 0, show = 0, top = S and S.top or 650, way = S and S.way or 0, far = S and S.far or 0, wheel = 0, lean = 0, gust = 0.5, fly = S and S.fly or { 0, 0, 0 }, speed = { 0, 0, 0 } }
+        cap = 1, fin = 0, show = 0, wave = S and S.wave or 0, fall = S and S.fall or 0, top = S and S.top or 650, way = S and S.way or 0, far = S and S.far or 0, wheel = 0, lean = 0, gust = 0.5, fly = S and S.fly or { 0, 0, 0 }, speed = { 0, 0, 0 } }
     scene.S = S
 end
 
@@ -58,6 +59,7 @@ function scene.step(dt, car, keys, fx, look)
     S.top = S.v < 5 and top or S.top + (top - S.top) * toward(1.5)
     S.k = part(S.v / S.top)
     local k = S.k
+    S.wave, S.fall = S.wave + dt * (3 + 9 * k), S.fall + dt * (1 - 0.8 * k)
     S.show = (car.view or car.spare) and min(1, S.show + dt * 1.6) or 0
     S.acc = S.acc + (clamp((S.v - before) / dt / 75, -2, 1) - S.acc) * toward(5)
     local gas, brake = keys.gas, keys.brake and S.acc < 0.03 -- задний ход это не торможение
@@ -151,73 +153,10 @@ end
 
 --------------------------------------------------------------------- приборка
 
-local SIZES = { big = 186, mid = 78, small = 40 } -- какого размера буквы в атласе
-
--- pass(cell, x, scale) зовётся на каждую букву
-local function letters(text, set, x, size, align, pass)
-    local width = 0
-    for char in text:gmatch('.') do width = width + (char == ' ' and 0.22 * size or draw.glyphs[set][char][9] * size / SIZES[set]) end
-    if align == 'center' then x = x - width / 2 end
-    for char in text:gmatch('.') do
-        if char == ' ' then x = x + 0.22 * size else
-            local cell = draw.glyphs[set][char]
-            pass(cell, x, size / SIZES[set])
-            x = x + cell[9] * size / SIZES[set]
-        end
-    end
-    return width
-end
-
-local function write(text, set, x, y, size, align, r, g, b)
-    letters(text, set, x, size, align, function(cell, at, scale) draw.glyph(cell, at, y, scale, 0.01, 0.04, 0.09, 0.95, 0.01, 0.04, 0.09, 0.95, 0, 1, 1.5) end)
-    return letters(text, set, x, size, align, function(cell, at, scale) draw.glyph(cell, at, y, scale, r, g, b, 1, r, g, b, 1, 0, 1) end)
-end
-
-local function icon(name, x, y, r, g, b, a)
-    local cell = draw.glyphs.icon[name]
-    draw.glyph(cell, x, y, 1, 0.01, 0.04, 0.09, 0.9 * a, 0.01, 0.04, 0.09, 0.9 * a, 0, 1, 1.4)
-    draw.glyph(cell, x, y, 1, r, g, b, a, r, g, b, a, 0, 1)
-end
-
-local function bar(x, y, w, value, unit, c)
-    draw.bar(x - 1, y - 1, w + 2, 13, 6.5, unit, 0.72, 0.88, 0.97, 0.38, 0.72, 0.88, 0.97, 0.38)
-    draw.bar(x, y, w, 11, 5.5, unit, 0.02, 0.06, 0.11, 0.95, 0.02, 0.06, 0.11, 0.95)
-    draw.bar(x + 1.5, y + 1.5, max(9, (w - 3) * value), 8, 4, unit, c[1] * 0.7, c[2] * 0.7, c[3] * 0.7, 1, c[1], c[2], c[3], 1)
-end
-
-local GREEN, BLUE, BAD = { 0.50, 0.95, 0.85 }, { 0.62, 0.88, 1 }, { 1, 0.48, 0.47 }
-
-local function digits(car, unit)
-    local X, Y, speed = 476, 480, ('%d'):format(floor(S.v + 0.5))
-    local h = max(S.heat, S.red)
-    local gr, gg, gb, ga = mix(0.20, 1, part(h * 2)), mix(0.62, 0.14, h), mix(1, 0.10, part(h * 1.5)), 0.55 + 0.35 * S.wind
-    letters(speed, 'big', X, 186, 'center', function(cell, at, scale) draw.glyph(cell, at, Y, scale, 0.01, 0.05, 0.11, 0.95, 0.01, 0.05, 0.11, 0.95, 0, 1, 1.3) end)
-    letters(speed, 'big', X, 186, 'center', function(cell, at, scale) draw.glyph(cell, at, Y, scale, gr, gg, gb, ga, gr, gg, gb, ga, 0, 1, 1, true) end)
-    -- низ цифр теплеет: лёд, янтарь, красный
-    local a, b = part(h * 2), part(h * 2 - 1)
-    local r2, g2, b2 = mix(0.52, 1, a), mix(mix(0.82, 0.70, a), 0.16, b), mix(mix(0.98, 0.34, a), 0.12, b)
-    letters(speed, 'big', X, 186, 'center', function(cell, at, scale) draw.glyph(cell, at, Y, scale, 1, mix(1, 0.86, h), mix(1, 0.80, h), 1, r2, g2, b2, 1, 385, Y) end)
-    write('KM/H', 'small', X, 530, 38, 'center', 0.84, 0.93, 0.98)
-    if car.mileage then write(('%d KM'):format(floor(car.mileage + 0.5)), 'small', 900, 547, 34, 'center', 1, 1, 1) end
-
-    -- те же пороги, что в hud.js
-    local pulse = 0.55 + 0.45 * sin(S.t * 6)
-    local hp, most, fuel, tank = car.hp or 0, max(car.maxHp or 1, 1), car.fuel or 0, max(car.maxFuel or 1, 1)
-    local badHp, badFuel = hp <= (most >= 4000 and 3000 or 500), car.fuel ~= nil and fuel <= 15
-    local width = write(('%d'):format(floor(hp + 0.5)), 'mid', 1192, 402, 78, 'left', 1, 1, 1)
-    write('HP', 'small', 1204 + width, 402, 40, 'left', 0.74, 0.86, 0.94)
-    if badHp then icon('car', 1156, 375, 1, 0.47, 0.45, pulse) else icon('car', 1156, 375, 0.62, 1, 0.90, 1) end
-    bar(1130, 420, 316, part(hp / most), unit, badHp and BAD or GREEN)
-    if car.fuel then -- без моста страница о бензине не знает, и «0 L» было бы неправдой
-        width = write(('%d'):format(floor(fuel + 0.5)), 'mid', 1192, 508, 78, 'left', 1, 1, 1)
-        write('L', 'small', 1204 + width, 508, 40, 'left', 0.74, 0.86, 0.94)
-        if badFuel then icon('pump', 1152, 481, 1, 0.47, 0.45, pulse) else icon('pump', 1152, 481, 0.75, 0.90, 1, 1) end
-        bar(1130, 526, 352, part(fuel / tank), unit, badFuel and BAD or BLUE)
-    end
-    if car.doors then icon('door', 820, 270, 0.45, 1, 0.80, 1) else icon('door', 820, 270, 0.75, 0.84, 0.92, 0.34) end
-    if car.lights then icon('lamp', 900, 270, 0.60, 0.88, 1, 1) else icon('lamp', 900, 270, 0.75, 0.84, 0.92, 0.34) end
-    if car.engine then icon('engine', 980, 270, 1, 0.75, 0.42, 1) else icon('engine', 980, 270, 0.75, 0.84, 0.92, 0.34) end
-end
+local dials = G.load('hud/dials', draw, { ink = { 0.01, 0.05, 0.10 }, word = { 0.84, 0.93, 0.98 }, mark = { 0.74, 0.86, 0.94 }, off = { 0.75, 0.84, 0.92 },
+    glow = { 0.20, 0.62, 1, 0.55 }, glowHot = { 1, 0.14, 0.10 }, low = { 0.52, 0.82, 0.98 }, amber = { 1, 0.70, 0.34 }, hot = { 1, 0.16, 0.12 },
+    car = { 0.62, 1, 0.90 }, pump = { 0.75, 0.90, 1 }, door = { 0.45, 1, 0.80 }, lamp = { 0.60, 0.88, 1 }, engine = { 1, 0.75, 0.42 },
+    rim = { 0.72, 0.88, 0.97, 0.38 }, bed = { 0.02, 0.06, 0.11 }, hp = { 0.50, 0.95, 0.85 }, fuel = { 0.62, 0.88, 1 } })
 
 --------------------------------------------------------------- машина за стеклом
 
@@ -262,7 +201,7 @@ local function drive(car)
         for i = from, till do
             local r0, r1, d = chance(i, 127.1), chance(i, 311.7), 0.5 + 0.8 * fract(i * 0.618)
             local x = 1640 - fract(r0 + S.way * speed * d + S.t * 0.012 * d) * 1480
-            local y = 222 + fract(r1 + S.t * (0.05 + 0.05 * r0) * (1 - 0.8 * k) + S.way * 0.12) * 330
+            local y = 222 + fract(r1 + S.fall * (0.05 + 0.05 * r0) + S.way * 0.12) * 330
             local side = y < 400 and (400 - y) * 0.45 or 0
             local a = smooth(0, 50, min(y - 218, 556 - y)) * smooth(0, 120, min(x - 250 - side, 1550 - side - x))
             draw.bit(21, x, y, 4 + 150 * k * d * S.wind + size * 2 * d, size * 1.9 * d * (1 - 0.35 * k), 0, nil, 0.90, 0.97, 1, (0.5 + 0.4 * r1) * a, 0.6)
@@ -376,7 +315,7 @@ local function cluster(w, h, at, car)
                 local cell = side > 0 and piece(i / 3, 0, 1 / 3, 1) or piece((i + 1) / 3, 0, -1 / 3, 1)
                 if pass == 1 then draw.bit(9, x, y, 300, 470, 0, cell, 1, 1, 1, 1) else
                     local turn = side < 0 and S.left or S.right
-                    local wave = 0.5 + 0.5 * sin(S.t * (3 + 9 * k) - i * 1.1)
+                    local wave = 0.5 + 0.5 * sin(S.wave - i * 1.1)
                     local a = (0.10 + 0.85 * smooth(i * 0.24, i * 0.24 + 0.3, k)) * (0.65 + 0.35 * wave)
                     if turn > 0.02 then draw.bit(10, x, y, 300, 470, 0, cell, 1, 0.55, 0.10, max(a, turn * 1.3 * smooth(i * 0.2, i * 0.2 + 0.4, turn)))
                     else draw.bit(10, x, y, 300, 470, 0, cell, mix(0.42, 1, HR), mix(0.82, 0.16, HR), mix(1, 0.10, HR), a) end
@@ -391,7 +330,7 @@ local function cluster(w, h, at, car)
     draw.flush('SPRITE')
     draw.sheet(0, 0, 1800, 780)
     draw.flush('BODY')
-    digits(car, unit)
+    dials.paint(car, S, unit)
     draw.flush('TEXT')
     draw.plain()
 end

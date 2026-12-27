@@ -1,7 +1,7 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Рисование «Космоса» и «Зимы» видеокартой игры: Direct3D 9 напрямую, без браузера и без mimgui.
--- Картинки, готовые шейдеры и цифры лежат в cosmo.bin и winter.bin, исходники шейдеров в cosmo_shaders.txt и winter_shaders.txt.
--- Что и где рисовать, решают cosmo_scene.lua и winter_scene.lua, здесь только доставка на видеокарту: загрузить, собрать
+-- Рисование «Космоса», «Зимы» и «Сакуры» видеокартой игры: Direct3D 9 напрямую, без браузера и без mimgui.
+-- Картинки, готовые шейдеры и цифры лежат в cosmo.bin, winter.bin и sakura.bin, исходники шейдеров рядом, в *_shaders.txt.
+-- Что и где рисовать, решают cosmo_scene.lua, winter_scene.lua и sakura_scene.lua, здесь только доставка на видеокарту: загрузить, собрать
 -- вершины, отдать, вернуть всё как было. kit говорит, с чем работать:
 --   file имя файла, order картинки по порядку register(s0), s1 и дальше, round какие повторяются по кругу,
 --   flakes сколько вещей в общем рое (их места считает шейдер FLY)
@@ -66,6 +66,7 @@ end
 -- картинка. Под конец каждый шейдер один раз рисует пустоту: видеокарта собирает его, когда он нужен впервые, и лучше сейчас,
 -- чем на ходу. Шаг отвечает true, 'again' (ещё не всё, зови снова) или nil и причину.
 local PIECE = 1048576
+local PORTION = 131072 -- сколько распаковать за шаг, это пара миллисекунд
 local warm -- ниже, рядом с рисованием
 
 -- Рой: по шесть вершин на вещь, в вершине четыре случайных числа и угол квадрата. Лежит на видеокарте, каждый кадр не меняется.
@@ -104,7 +105,7 @@ local function plan(device)
     set = { device = device, textures = {}, shaders = {} }
     left = { at = 1 }
     local function later(step) left[#left + 1] = step end
-    local info, bytes, size, have
+    local info, bytes, size, have, flat
 
     local function whole() -- файл прочитан: остальные шаги уже по списку из него
         for name, place in pairs(info.shaders) do
@@ -150,6 +151,7 @@ local function plan(device)
             from, size, have = #head + 1, 0, 0
             for _, place in pairs(info.shaders) do size = math.max(size, place[1] + place[2]) end
             for _, about in pairs(info.tex) do for _, level in ipairs(about.levels) do size = math.max(size, level[1] + level[2]) end end
+            if info.packed then flat, size = size, info.packed end -- сжат целиком: packed это сколько байт в файле
             bytes = ffi.new('char[?]', size)
         end
         local take = math.min(count - from, size - have)
@@ -157,7 +159,18 @@ local function plan(device)
         have = have + take
         if have < size then return count == PIECE and 'again' or nil, 'file' end -- файл короче, чем обещает
         left.close()
-        whole()
+        if not flat then whole() return true end
+        -- Сжатый файл: дальше распаковка, тоже понемногу. Отдыхает она прямо внутри себя, поэтому живёт в сопрограмме.
+        local work = coroutine.create(function() return G.zip.inflate(ffi.cast('const uint8_t *', bytes), 0, size, flat, coroutine.yield, PORTION) end)
+        later(function()
+            local ok, out, done = coroutine.resume(work)
+            if not ok or coroutine.status(work) == 'dead' and done ~= flat then return nil, 'file' end
+            if coroutine.status(work) ~= 'dead' then return 'again' end
+            bytes = ffi.cast('char *', out)
+            left.keep = out -- указатель память не держит, а картинки берут из неё ещё много кадров
+            whole()
+            return true
+        end)
         return true
     end)
     function left.close() while read() do end end -- файл закрывается, когда дочитан

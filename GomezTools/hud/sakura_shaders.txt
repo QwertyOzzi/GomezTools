@@ -1,0 +1,276 @@
+// GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
+// Шейдеры спидометра «Сакура», Direct3D 9, модель 3.0. Готовый код лежит в hud\sakura.bin, этот файл игре не нужен:
+// по нему его собирают (fxc /O3: VS, FLY и SHOTV vs_3_0, остальное ps_3_0).
+// Тяжёлого здесь нет: все лепестки это один вызов, дымка, ветер и ветви три десятка прямоугольников с готовой картинкой.
+float4 A : register(c0); // R.xy размер экрана, T время, сколько проехали вбок для пейзажа за стеклом
+float4 B : register(c1); // K скорость 0..1, W сила ветра, HR близко к пределу или тормоз, FL вспышка
+float4 C : register(c2); // RD тормоз, свободно
+float4 Q[4] : register(c5); // места, где лепестки уступают: середина и половина размера в долях экрана, снизу вверх
+float4 QK : register(c9); // сколько там остаётся
+float4 WN : register(c10); // y: насколько всё видно
+#define R A.xy
+#define T A.z
+#define SC A.w
+#define K B.x
+#define W B.y
+#define HR B.z
+#define FL B.w
+#define RD C.x
+
+sampler tFrame : register(s0); // рама, крыша и ветки: 2120 x 960, начинается в -120, -160 от приборки
+sampler tMask : register(s1); // место на шкале, лепестки шкалы, стекло, свечение
+sampler tBack : register(s2); // небо, солнце, Фудзи
+sampler tMid : register(s3); // дальний берег, по кругу
+sampler tNear : register(s4); // деревья и тории, по кругу
+sampler tBank : register(s5); // кусты у самой воды, по кругу
+sampler tRipple : register(s6); // рябь, по кругу
+sampler tFan : register(s7); // один лист веера
+sampler tLamp : register(s8); // фонарик: погасший и горящий
+sampler tPetals : register(s9); // 4 лепестка по 8 кадров
+sampler tBoughs : register(s10); // три ветви
+sampler tPowder : register(s11); // L облако, A длинные струи
+sampler tText : register(s12);
+sampler tCar : register(s13); // машина и её колесо
+
+struct V { float4 p : POSITION; float4 a : TEXCOORD0; float4 b : TEXCOORD1; float4 c : TEXCOORD2; float4 d : TEXCOORD3; float4 e : TEXCOORD4; };
+V VS(V v) { return v; }
+
+float box(float2 uv, float4 b) {
+    float2 d = abs(uv - b.xy) - b.zw;
+    d.x *= R.x / R.y;
+    return length(max(d, 0.)) + min(max(d.x, d.y), 0.);
+}
+float room(float2 uv) { // над картой, чатом и HUD почти ничего
+    float m = 1.;
+    [unroll] for (int j = 0; j < 4; j++) m = min(m, lerp(QK[j], 1., smoothstep(-.01, .08, box(uv, Q[j]))));
+    return m;
+}
+float glassAt(float2 place) { return smoothstep(.3, .7, tex2Dlod(tMask, float4(place, 0, 0)).b); }
+float4 solid(float4 s) { return float4(s.rgb * s.a, s.a); } // картинки лежат без умножения на прозрачность
+
+//////////////////////////////////////////////////////////////// лепестки
+
+// Все одним вызовом: место, кувырок и смаз каждого считаются из его номера и того, сколько пролетели.
+float4 F0 : register(c0); // размер экрана, время, K
+float4 F1 : register(c1); // сколько пролетели по трём осям
+float4 F2 : register(c2); // скорость по трём осям, яркость
+float4 F3 : register(c3); // откуда летит, в долях экрана, и два своих времени: кувырок и поворот. На скорости они идут быстрее
+float4 FQ[4] : register(c4);
+float4 FK : register(c8);
+struct Petal { float4 p : POSITION; float2 q : TEXCOORD0; float4 c : TEXCOORD1; float3 f : TEXCOORD2; };
+Petal FLY(float4 s : POSITION, float2 c : TEXCOORD0) {
+    float2 size = F0.xy, vp = F3.xy;
+    float t = F0.z, k = F0.w, l = s.w < .30 ? 0. : s.w < .66 ? 1. : 2.;
+    float3 room_ = l < .5 ? float3(4.8, 3.4, 3.2) : l < 1.5 ? float3(13., 8.5, 8.) : float3(34., 20., 22.);
+    float n0 = l < .5 ? .42 : l < 1.5 ? 1.1 : 3.2, w = frac(s.w * 91.7), w2 = frac(s.w * 517.3);
+    float3 p = frac((s.xyz * room_ * float3(7.3, 5.1, 3.7) + F1.xyz) / room_) * room_;
+    p.xy -= room_.xy * .5;
+    p.z += n0;
+    // лист не падает прямо, его водит из стороны в сторону
+    p.xy += (1. - .72 * k) * float2(sin(t * (1.1 + w) + w * 40.) + .4 * sin(t * (2.3 + w2) + w * 9.), .45 * cos(t * (1.9 + w * .9) + w * 70.)) * (.12 + .16 * w) * (l + 1.) * .7;
+    float ar = size.x / size.y, f = 1.05, half_ = size.y * .5;
+    float3 b = p - F2.xyz * .024 * (.7 + .6 * w);
+    float2 a1 = p.xy * f / p.z, a0 = b.xy * f / max(b.z, .16), d = (a1 - a0) * half_;
+    float L = length(d), sz = (l < .5 ? .036 : l < 1.5 ? .080 : .155) * (.60 + .75 * w2), r = min(max(sz * f / p.z * half_, 1.), size.y * .052);
+    float2 e = L > .01 ? d / max(L, .01) : float2(0., 1.), side = float2(-e.y, e.x);
+    float ln = min(L, size.y * .24) * smoothstep(.10, .45, k); // на скорости картинка вытягивается по ходу
+    float an = w * 40. + F3.w * (w - .5) * 2.6, sn, cs;
+    sincos(an, sn, cs);
+    float2 g = float2(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
+    float2 P = a1 * half_ - e * ln * .5 + side * dot(g, side) * r + e * dot(g, e) * (r + ln * .5);
+    float2 px = vp * size + float2(P.x, -P.y), uv = px / size;
+    float fog = smoothstep(n0 + room_.z, n0 + room_.z * .72, p.z) * smoothstep(n0 * .95, n0 * 1.7, p.z);
+    float en = lerp(1., r * 1.8 / (ln + r * 1.8), .80), rest = 1.;
+    [unroll] for (int j = 0; j < 4; j++) {
+        float2 o = abs(float2(uv.x, 1. - uv.y) - FQ[j].xy) - FQ[j].zw;
+        rest = min(rest, lerp(FK[j], 1., smoothstep(-.02, .05, max(o.x, o.y))));
+    }
+    float ctr = lerp(.55, 1., smoothstep(.05, .42, length((uv - vp) * float2(ar, 1.))));
+    Petal v;
+    v.p = float4((px.x - .5) / size.x * 2. - 1., 1. - (px.y - .5) / size.y * 2., .5, 1.);
+    v.q = c * .5 + .5;
+    // который лепесток, кадр кувырка, насколько размыт: близкие и быстрые мягче
+    v.f = float3(floor(w * 3.999), (F3.z * (.55 + .9 * w) * 1.1 + w2 * 8.) * 2.8,
+        clamp(log2(max(1., 64. / r)) - .2 + (l < .5 ? 3.2 * smoothstep(1.6, .45, p.z) : 0.) + .6 * ln / (r + 1.), 0., 5.));
+    v.c = float4(lerp(float3(1., .90, .95), float3(1.06, 1.03, 1.02), w), fog * en * F2.w * ctr * rest * (l < .5 ? .80 : 1.));
+    return v;
+}
+float4 PETAL(float2 q : TEXCOORD0, float4 c : TEXCOORD1, float3 f : TEXCOORD2) : COLOR {
+    float i = floor(f.y), row = floor(f.x + .5);
+    float2 u = clamp(q, .03, .97);
+    float4 s = lerp(solid(tex2Dlod(tPetals, float4((fmod(i, 8.) + u.x) / 8., (row + u.y) / 4., 0, f.z))),
+        solid(tex2Dlod(tPetals, float4((fmod(i + 1., 8.) + u.x) / 8., (row + u.y) / 4., 0, f.z))), smoothstep(.25, .75, f.y - i));
+    return float4(s.rgb * c.rgb, s.a) * c.a;
+}
+
+// вокруг экрана. a: место внутри 0..1 и в картинке; b.x размытие; c цвет и сила; d.x: 0 дымка, 1 струя, 2 ветвь, 3 лепесток
+float4 AIR(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3) : COLOR {
+    float2 q = a.xy, t = a.zw, gx = ddx(t), gy = ddy(t);
+    float4 o;
+    [branch] if (d.x < 1.5) {
+        float2 p = tex2Dgrad(tPowder, t, gx, gy).ga, s = smoothstep(0., .45, q) * smoothstep(1., .55, q);
+        p.y = lerp(p.y, tex2Dlod(tPowder, float4(t, 0, 2.2)).a, .75);
+        float x = smoothstep(0., .35, q.x) * smoothstep(1., .75, q.x) * smoothstep(0., .5, q.y) * smoothstep(1., .5, q.y);
+        float m = d.x < .5 ? p.x * s.x * s.y : p.y * x;
+        o = float4(c.rgb * m, m * (d.x < .5 ? .72 : .6));
+    } else {
+        o = solid(d.x < 2.5 ? tex2Dlod(tBoughs, float4(t, 0, b.x)) : tex2Dgrad(tPetals, t, gx, gy));
+        o.rgb *= c.rgb;
+    }
+    float rest = room(float2(d.z, 1. - d.w));
+    return o * c.a * (d.x > 1.5 && d.x < 2.5 ? saturate((rest - .3) / .6) : rest) * WN.y;
+}
+
+//////////////////////////////////////////////////////////////// приборка
+
+// за стеклом: небо и берег едут мимо, внизу вода с их отражением. a.xy: место на приборке
+float4 WINDOW(float4 a : TEXCOORD0) : COLOR {
+    float2 uv = a.xy, at = uv * float2(1800., 780.);
+    float g = glassAt(uv);
+    float4 o = 0;
+    [branch] if (g > .002) {
+        float2 gx = ddx(uv), gy = ddy(uv);
+        float3 warm = lerp(1., float3(1.05, .88, .86), HR), c = tex2Dgrad(tBack, uv, gx, gy).rgb * warm;
+        float4 m = tex2Dgrad(tMid, uv + float2(SC * .05, 0.), gx, gy);
+        c = lerp(c, m.rgb, m.a);
+        float2 q = (at - float2(900., 410.)) / float2(380., 165.); // свет солнца за машиной
+        c += lerp(float3(1., .62, .66), float3(1., .34, .22), HR) * pow(saturate(1. - length(q)), 2.2) * (.16 + .16 * W + .4 * FL);
+        m = tex2Dgrad(tNear, uv + float2(SC * .40, 0.), gx, gy);
+        c = lerp(c, m.rgb, m.a);
+        float y = saturate((at.y - 508.) / 54.); // вода: тот же берег вверх ногами
+        float3 low = tex2Dgrad(tBack, float2(uv.x, (506. - 150. * y) / 780.), gx, gy * 2.8).rgb * float3(.80, .66, .80) * warm;
+        m = tex2Dgrad(tNear, float2(uv.x + SC * .40 + sin(T * .9) * .0012, (506. - 170. * y) / 780.), gx, gy * 3.1);
+        low = lerp(low, m.rgb * float3(.72, .60, .72), m.a * .72);
+        c = lerp(c, low, smoothstep(507., 509., at.y));
+        float2 s1 = (at - float2(455., 415.)) / float2(420., 235.), s2 = (at - float2(1335., 435.)) / float2(430., 235.); // темнее под цифрами
+        c = lerp(c, float3(.17, .05, .17), pow(saturate(1. - length(s1)), 2.2) * .86);
+        c = lerp(c, float3(.17, .05, .17), pow(saturate(1. - length(s2)), 2.2) * .86);
+        o = float4(c * g, g) * WN.y;
+    }
+    return o;
+}
+
+// рама и шкала из лепестков: горят до K, у предела золотые и алые
+float4 BODY(float4 a : TEXCOORD0) : COLOR {
+    float2 uv = (a.xy * float2(2120., 960.) - float2(120., 160.)) / float2(1800., 780.);
+    float4 p = tex2D(tFrame, a.xy), s = tex2D(tMask, uv);
+    float inside = step(0., min(uv.x, uv.y)) * step(max(uv.x, uv.y), 1.);
+    float t = s.r, on = smoothstep(K + .012, K - .012, t) * step(.004, K), hd = exp(-abs(t - K) * 40.) * step(.004, K);
+    float3 c = lerp(float3(1., .60, .78), float3(1., .40, .64), smoothstep(0., .45, t));
+    c = lerp(c, float3(1., .26, .52), smoothstep(.40, .74, t));
+    c = lerp(c, float3(1., .70, .30), smoothstep(.76, .86, t));
+    c = lerp(c, float3(1., .20, .24), smoothstep(.88, .96, t));
+    c = lerp(c, float3(1., .16, .20), RD);
+    float core = s.g * inside, light = s.a * inside, k = core * on * .92;
+    float3 q = core * (lerp(c, 1., .18) * on * (.90 + .20 * sin(T * 2.6 - t * 26.)) + float3(1., .9, .9) * hd * .5) + c * light * (on * .80 + hd * .5);
+    return float4(p.rgb * p.a * (1. - k) + q, max(p.a, k)) * WN.y;
+}
+
+// мелочь: a: место внутри 0..1 и в картинке; b: свободные числа; c: цвет и сила; d: вид, число, место на приборке
+float4 SPRITE(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3) : COLOR {
+    float2 q = a.xy, t = a.zw, gx = ddx(t), gy = ddy(t);
+    float inside = step(19., d.x), kind = d.x - inside * 20.; // +20: видно только за стеклом
+    float4 o = 0;
+    if (kind < 1.5) { // 1 огонёк, d.y: насколько закрывает то, что под ним
+        float m = pow(saturate(1. - length(q - .5) * 2.), 2.2) * c.a;
+        o = float4(c.rgb * m, m * d.y);
+    } else if (kind < 2.5) { // 2 дымка и брызги
+        float2 s = smoothstep(0., .45, q) * smoothstep(1., .55, q);
+        float m = tex2Dgrad(tPowder, t, gx, gy).g * s.x * s.y * c.a;
+        o = float4(c.rgb * m, m * .72);
+    } else if (kind < 3.5) { // 3 сама машина
+        float4 s = tex2Dgrad(tCar, t, gx, gy);
+        o = float4(lerp(s.rgb, s.rgb * float3(1.18, .66, .60) + float3(.05, 0., 0.) * s.a, HR * .10) * c.rgb, s.a) * c.a;
+    } else if (kind < 4.5) { // 4 свечение по контуру машины: та же картинка, сильно уменьшенная
+        float m = saturate(tex2Dlod(tCar, float4(t, 0, b.x)).a * .45 + tex2Dlod(tCar, float4(t, 0, b.x + 1.)).a * .5 + tex2Dlod(tCar, float4(t, 0, b.x + 2.)).a * .4);
+        o.rgb = c.rgb * m * c.a;
+    } else if (kind < 5.5) { // 5 колесо, крутится. b: середина в картинке и полразмера, d.y: смаз в радианах
+        float4 s = 0;
+        [loop] for (int i = 0; i < 9; i++) {
+            float sn, cs;
+            sincos(b.w + d.y * (i / 8. - .5), sn, cs);
+            float2 p = (q - .5) * 2.;
+            s += tex2Dgrad(tCar, b.xy + float2(p.x * cs + p.y * sn, p.y * cs - p.x * sn) * float2(b.z, b.z * 2.), gx, gy);
+        }
+        o = s / 9. * step(length(q - .5), .5) * float4(c.rgb, 1.) * c.a;
+    } else if (kind < 6.5) { // 6 лепесток
+        o = solid(tex2Dgrad(tPetals, t, gx, gy)) * float4(c.rgb, 1.) * c.a;
+    } else if (kind < 7.5) { // 7 рябь на воде, прибавляется
+        o.rgb = c.rgb * tex2Dgrad(tRipple, t, gx, gy).g * c.a;
+    } else if (kind < 8.5) { // 8 кусты у воды
+        o = solid(tex2Dgrad(tBank, t, gx, gy)) * float4(c.rgb, 1.) * c.a;
+    } else if (kind < 9.5) { // 9 лист веера
+        o = solid(tex2Dgrad(tFan, t, gx, gy)) * float4(c.rgb, 1.) * c.a;
+    } else if (kind < 10.5) { // 10 его отсвет, прибавляется
+        o.rgb = solid(tex2Dgrad(tFan, t, gx, gy)).rgb * c.rgb * c.a;
+    } else { // 11 фонарик
+        o = solid(tex2Dgrad(tLamp, t, gx, gy)) * c.a;
+    }
+    return o * lerp(1., glassAt(d.zw), inside) * WN.y;
+}
+
+// цифры и полоски, как в «Космосе»
+float4 TEXT(float4 a : TEXCOORD0, float4 b : TEXCOORD1, float4 c : TEXCOORD2, float4 d : TEXCOORD3) : COLOR {
+    float4 color = lerp(b, c, smoothstep(0., 1., a.w)); // цвет без умножения на прозрачность
+    float k;
+    if (d.x < 1.5) { // 0 буквы, 1 их размытая тень или свечение
+        float2 t = tex2D(tText, a.xy).ga; // чёткие и размытые
+        k = d.x < .5 ? t.x : saturate(t.y * d.y);
+    } else { // полоска со скруглением, размеры в пикселях
+        float2 g = abs(a.zw - .5) * d.yz - d.yz * .5 + d.w;
+        k = saturate(.5 - (length(max(g, 0.)) + min(max(g.x, g.y), 0.) - d.w));
+        color = lerp(b, c, a.z);
+    }
+    color.a *= k;
+    // свечение прибавляется (d.w < 0), остальное ложится поверх
+    return float4(color.rgb * color.a, d.x < 1.5 && d.w < 0. ? 0. : color.a) * WN.y;
+}
+
+///////////////////////////////////////////////////////// снимок твоей машины
+
+// Модель машины берём у игры (carshot.lua) и один раз рисуем сбоку: дальше это обычная картинка.
+float4 SM : register(c0); // цвет материала
+float4 SK : register(c1); // x: 0 обычное, 1 краска, 2 стекло, 3 фара; y: есть картинка; z: где земля, в долях высоты
+struct Car { float4 p : POSITION; float3 n : TEXCOORD0; float2 t : TEXCOORD1; float h : TEXCOORD2; };
+Car SHOTV(float3 p : POSITION, float3 n : TEXCOORD0, float2 t : TEXCOORD1) {
+    Car v;
+    v.p = float4(p, 1.);
+    v.n = n;
+    v.t = t;
+    v.h = p.y;
+    return v;
+}
+sampler tPaint : register(s0);
+// летний вечер вокруг: тёплая вода внизу, полоса деревьев, сиреневое небо и мягкий свет сверху. x вправо, y вверх, z к нам
+float3 around(float3 d) {
+    float y = d.y;
+    float3 c = lerp(float3(1.70, 1.18, 1.22), float3(.34, .26, .54), smoothstep(0., .75, y));
+    c += float3(2.1, 1.05, .62) * exp(-pow((y - .05) / .09, 2.)) * smoothstep(-.2, .9, d.x);
+    c = lerp(float3(.20, .085, .13), c, smoothstep(.030, .085, y + .014 * sin(d.x * 23.)));
+    c = lerp(lerp(float3(.86, .60, .72), float3(.22, .15, .24), smoothstep(0., -.55, y)), c, smoothstep(-.02, .01, y));
+    c += float3(3.9, 3.4, 3.5) * smoothstep(.10, 0., abs(y - .80)) * smoothstep(.62, .40, abs(d.x));
+    return c + float3(1.9, 1.6, 1.75) * smoothstep(.07, 0., abs(y - .50)) * smoothstep(0., .3, d.z) * smoothstep(.75, .55, abs(d.x));
+}
+float4 SHOT(float3 n0 : TEXCOORD0, float2 t : TEXCOORD1, float h : TEXCOORD2) : COLOR {
+    float3 n = normalize(n0), eye = float3(0., .075, .997);
+    n = dot(n, eye) < 0. ? -n : n;
+    float4 s = SK.y > .5 ? tex2D(tPaint, t) : 1.;
+    clip(s.a * SM.a - .02);
+    float3 base = s.rgb * SM.rgb;
+    base *= base * (.6 + .4 * base); // из экранного цвета в свет
+    float f = pow(1. - saturate(dot(n, eye)), 4.), key = saturate(dot(n, normalize(float3(.35, .80, .50))));
+    float3 r = reflect(-eye, n), env = around(r);
+    float low = lerp(.42, 1., smoothstep(SK.z, SK.z + .30, h)); // у земли темнее
+    float3 fill = lerp(float3(.42, .32, .38), float3(.80, .72, .86), n.y * .5 + .5) * low + float3(1.55, 1.40, 1.28) * key;
+    float3 c = base * fill * .92;
+    float a = 1.;
+    if (SK.x > 2.5) c = base * fill * .8 + base * .9 + env * (.04 + .3 * f);
+    else if (SK.x > 1.5) {
+        c = base * fill * .05 + env * (.055 + .60 * f);
+        a = saturate(.80 + f);
+    } else if (SK.x > .5) c = c + env * (.050 + .75 * f) + pow(saturate(dot(r, normalize(float3(.35, .80, .50)))), 60.) * 1.6;
+    else c = c + env * (.012 + .16 * f) * (.3 + dot(base, .33));
+    c *= .86;
+    c = saturate((c * (2.51 * c + .03)) / (c * (2.43 * c + .59) + .14));
+    return float4(pow(c, 1. / 2.2) * a, a);
+}

@@ -76,8 +76,8 @@ Telegram и ВКонтакте и не одобрен ими. Названия �
   списки SUBTLEX (Marc Brysbaert и соавторы, доступны свободно).
 * Значок двери в HUD: Material Icons, Google, лицензия Apache 2.0
   (https://www.apache.org/licenses/LICENSE-2.0).
-* Цифры спидометров «Космос» и «Зима» в GomezTools/hud/cosmo.bin и winter.bin
-  нарисованы шрифтом Saira: The Saira Project Authors
+* Цифры спидометров «Космос», «Зима» и «Сакура» в GomezTools/hud/cosmo.bin,
+  winter.bin и sakura.bin нарисованы шрифтом Saira: The Saira Project Authors
   (https://github.com/Omnibus-Type/Saira), лицензия SIL Open Font License 1.1.
   Её текст лежит в тех же файлах.
 * Картинки спидометра «Зима» в GomezTools/hud/winter.bin сделаны и из чужого:
@@ -92,7 +92,11 @@ Telegram и ВКонтакте и не одобрен ими. Названия �
   - гора: Noto Emoji, Google, лицензия Apache 2.0. Перекрашена;
   - снежинки: Material Design Icons, Pictogrammers (Apache 2.0), Phosphor Icons (MIT)
     и Font Awesome Free, Fonticons (https://fontawesome.com, CC BY 4.0). Перекрашены.
-  Машину, на которой ты едешь, скрипт рисует у тебя из твоей же игры, в GomezTools
+* Картинки спидометра «Сакура» в GomezTools/hud/sakura.bin: те же две запасные машины,
+  Car Concept и Ford Focus Sedan (авторы и лицензии выше), а ещё силуэты пагоды и
+  храмовых ворот: Delapouite, https://game-icons.net, лицензия CC BY 3.0. Перекрашены.
+  Рама, цветы, деревья, фонари и веера нарисованы для GomezTools.
+* Машину, на которой ты едешь, скрипт рисует у тебя из твоей же игры, в GomezTools
   её нет.
 * Идея анти-АФК и его команды: ArzAntiAFK 1.0, автор zukan,
   https://www.blast.hk/threads/260183. Код в GomezTools написан заново.
@@ -154,12 +158,13 @@ Parts made by others keep their own terms, which this license neither changes no
 limits. They are listed above under «ЧУЖИЕ ЧАСТИ»: the word list
 GomezTools/call/words.bin is derived from wordfreq by Robyn Speer and is available
 under CC BY-SA 4.0, the door icon of the HUD comes from Google's Material Icons
-under Apache 2.0, and the digits in GomezTools/hud/cosmo.bin and winter.bin are drawn
-with the font Saira under the SIL Open Font License 1.1 (its text is in the same files).
-The pictures in GomezTools/hud/winter.bin also use the models Car Concept by Eric
+under Apache 2.0, and the digits in GomezTools/hud/cosmo.bin, winter.bin and
+sakura.bin are drawn with the font Saira under the SIL Open Font License 1.1 (its text is in the same files).
+The pictures in GomezTools/hud/winter.bin and sakura.bin also use the models Car Concept by Eric
 Chadwick and Ford Focus Sedan by BHP3D (both CC BY 4.0, repainted, logos removed), a fir
 by Lorc from game-icons.net (CC BY 3.0), a mountain from Noto Emoji (Apache 2.0) and
 snowflakes from Material Design Icons (Apache 2.0), Phosphor Icons (MIT) and Font
-Awesome Free (CC BY 4.0), all recoloured.
+Awesome Free (CC BY 4.0), a pagoda and a shrine gate by Delapouite from game-icons.net
+(CC BY 3.0), all recoloured.
 
 If the two versions differ, the Russian one applies.

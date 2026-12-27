@@ -1,7 +1,8 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Спидометры «Космос» и «Зима»: когда показывать, откуда взять числа и что делать, если не вышло. Рисует их игра, видеокартой:
--- cosmo_scene.lua и winter_scene.lua решают, что где находится, cosmo_draw.lua отдаёт это Direct3D. Браузер Аризоны рисует
--- процессором и такое не потянет, поэтому страница (cef\cosmo.js) только говорит, что знает о машине, и прячет обычный спидометр.
+-- Спидометры «Космос», «Зима» и «Сакура»: когда показывать, откуда взять числа и что делать, если не вышло. Рисует их игра,
+-- видеокартой: что где находится, решает своя сцена (cosmo_scene.lua, winter_scene.lua, sakura_scene.lua), Direct3D её отдаёт
+-- cosmo_draw.lua. Браузер Аризоны рисует процессором и такое не потянет, поэтому страница (cef\cosmo.js) только говорит, что
+-- знает о машине, и прячет обычный спидометр.
 -- Пока выбран обычный, ничего из этого не загружено.
 local G, hud = ...
 local U = G.util
@@ -12,6 +13,7 @@ local cosmo = {}
 local KINDS = { -- виды, которые рисует видеокарта. Настройки каждого лежат в cfg под тем же именем
     cosmo  = { scene = 'hud/cosmo_scene',  file = 'cosmo.bin',  name = 'Космический спидометр', at = 'космическом спидометре' },
     winter = { scene = 'hud/winter_scene', file = 'winter.bin', name = 'Зимний спидометр',      at = 'зимнем спидометре' },
+    sakura = { scene = 'hud/sakura_scene', file = 'sakura.bin', name = 'Спидометр «Сакура»',    at = 'спидометре «Сакура»' },
 }
 local scene, sceneKind -- появляется, когда такой вид выбрали
 local told = {}       -- последнее, что сказала страница о машине
@@ -53,9 +55,10 @@ end
 function cosmo.start()
     local broken = cfg.winter.shooting
     if broken ~= '' then -- оборвалось, пока снимали машину: спидометр ни при чём, больше не снимаем только эту модель
-        cfg.winter.shooting, cfg.winter.skip[broken], cfg.winter.trial = '', true, false
+        cfg.winter.shooting, cfg.winter.skip[broken] = '', true
+        for id in pairs(KINDS) do cfg[id].trial = false end
         G.store.save()
-        G.hello.later('прошлый запуск игры оборвался, когда я снимал машину с ID ' .. broken .. ' для зимнего спидометра. Больше её не снимаю, вместо неё будет картинка.', 'HUD', 'warn')
+        G.hello.later('прошлый запуск игры оборвался, когда я снимал машину с ID ' .. broken .. ' для спидометра. Больше её не снимаю, вместо неё будет картинка.', 'HUD', 'warn')
     end
     for id, kind in pairs(KINDS) do
         if cfg[id].trial then
@@ -171,8 +174,9 @@ local function press()
     keys.steer = U.clamp((tonumber((getPadState(PLAYER_HANDLE, STEER))) or 0) / 128, -1, 1)
 end
 
--------------------------------------------------------- снимок машины для «Зимы»
+-------------------------------------------------------- снимок твоей машины
 
+-- Он один на «Зиму» и «Сакуру», поэтому и настройки у него общие, в cfg.winter: car, shooting, tested, skip.
 -- Отметка на диске, какую модель снимаем: оборвётся игра, и в следующий раз её обойдём, см. cosmo.start. Когда машины одна
 -- за другой снимаются без вылета, отметка до следующей версии больше не нужна.
 local function mark(name)
@@ -181,7 +185,6 @@ local function mark(name)
     my.shooting = name
     if name ~= '' then write() else G.store.save() end
 end
-
 
 local function photo(id, clock)
     local shot, my = scene.shot, cfg.winter
@@ -236,9 +239,9 @@ local function look()
     local function value(field, usual)
         return U.clamp(tonumber(held and held[1] == field and held[2] or cfg.cosmo[field]) or usual, 0, 100) / 100
     end
-    local power = cfg.speedoKind == 'winter' and cfg.winter.power or nil
+    local my = mine()
     local size = cfg.smooth ~= false and U.clamp(tonumber(hud.shownSpeedo or cfg.speedo) or 100, 50, 200) / 100 or 1
-    return { size = size * (told.compact and 0.72 or 1), fx = value('fx', 100), dense = value('dense', 35), power = power, seen = seen, clear = clear, map = told.map }
+    return { size = size * (told.compact and 0.72 or 1), fx = value('fx', 100), dense = value('dense', 35), power = my and my.power, seen = seen, clear = clear, map = told.map }
 end
 
 -- Что ответила видеокарта. Игра свёрнута или картинки ещё грузятся: это не отказ, просто ждём.
@@ -334,7 +337,7 @@ end
 
 -------------------------------------------------------------------- из меню
 
-cosmo.KINDS = { { 'usual', 'Обычный' }, { 'cosmo', 'Космос' }, { 'winter', 'Зима' } }
+cosmo.KINDS = { { 'usual', 'Обычный' }, { 'cosmo', 'Космос' }, { 'winter', 'Зима' }, { 'sakura', 'Сакура' } }
 cosmo.POWERS = { { 'light', 'Лёгкая' }, { 'mid', 'Средняя' }, { 'strong', 'Сильная' } }
 
 -- Ползунки «Космоса». show: только показать, пока держат ползунок.
@@ -345,10 +348,16 @@ function cosmo.set(field, value, show)
     G.store.save()
 end
 
--- «Зима»: power сила снега, car показывать ли твою машину.
-function cosmo.setWinter(field, value)
-    cfg.winter[field] = value
-    if field == 'car' and value then cfg.winter.skip = {} end -- включили заново: пробуем и те, что не вышли
+-- Сила снега или лепестков.
+function cosmo.setPower(kind, value)
+    cfg[kind].power = value
+    G.store.save()
+end
+
+-- Показывать ли в приборке твою машину.
+function cosmo.setCar(value)
+    cfg.winter.car = value
+    if value then cfg.winter.skip = {} end -- включили заново: пробуем и те, что не вышли
     G.store.save()
 end
 
@@ -356,10 +365,11 @@ end
 function cosmo.status()
     if seen > 0 then return ('рисует видеокарта, в игре %d кадров/с'):format(U.round(raw.GetIO().Framerate)), 'ok' end
     if state == 'off' then return 'не вышло', 'err' end
+    if scene and not scene.draw.ready then return 'загружаю, это пара секунд', 'text3' end
     return 'готов, садись за руль', 'ok'
 end
 
--- Что с твоей машиной в «Зиме»: текст и цвет.
+-- Что с твоей машиной в приборке: текст и цвет.
 function cosmo.carStatus()
     if not cfg.winter.car then return 'выключена', 'text3' end
     if seen <= 0 or not scene or not scene.shot then return 'снимется, когда поедешь', 'text3' end
