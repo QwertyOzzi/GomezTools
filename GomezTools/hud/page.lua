@@ -85,7 +85,7 @@ end
 local FIELDS = { 'enabled', 'theme', 'frameStyle', 'frameAnim', 'glow', 'damage.enabled', 'payday.enabled', 'time.enabled',
     'radar.enabled', 'radar.frameStyle', 'radar.scale', 'radar.offsetX', 'radar.offsetY' }
 local LOOK  = { theme = 'amethyst', frameStyle = 'tactical', frameAnim = true, glow = 60, numbers = 1, smooth = true, size = 100, speedo = 100,
-    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true }
+    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carAlert = true }
 local PLACE = { ['radar.frameStyle'] = 'follow', ['radar.scale'] = 100, ['radar.offsetX'] = 0, ['radar.offsetY'] = 0 }
 
 local SETTERS = { -- то, что хранится не вместе с рамками окон
@@ -103,6 +103,7 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     winterPower   = function(_, value) hud.cosmo.setPower('winter', value) end,
     sakuraPower   = function(_, value) hud.cosmo.setPower('sakura', value) end,
     myCar         = function(_, value) hud.cosmo.setCar(value) end,
+    carAlert      = function(_, value) hud.setCarAlert(value) end,
 }
 
 local function read(state)
@@ -301,6 +302,9 @@ local function drawLook()
 
     drawSize(state)
     drawSpeedo(state)
+
+    ui.section('Состояние автомобиля')
+    switch('Карточка прочности', 'Показывать предупреждение о низком и критическом HP вместо старого окна', state.carAlert, SETTERS.carAlert)
 
     ui.section('Рамки окон')
     switch('Рамки в стиле HUD', state.style == 3 and config.frameStyle ~= 'winter' and 'К пресету «Зимний» подходит рамка «Зимний»'

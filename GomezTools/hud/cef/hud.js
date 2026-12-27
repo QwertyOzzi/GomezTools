@@ -40,6 +40,8 @@
         if (oldRadar) oldRadar.remove();
         const oldNotice = document.getElementById('arizona-vehicle-notice');
         if (oldNotice) oldNotice.remove();
+        const oldCarAlert = document.getElementById('gt-car-alert');
+        if (oldCarAlert) oldCarAlert.remove();
         if (hudPlates) hudPlates.stop(); // [GomezTools]
         document.body.classList.remove('gt-vector');
         intervals.forEach(id => window.clearInterval(id));
@@ -1700,6 +1702,39 @@
         @media (prefers-reduced-motion: reduce) { #arizona-vehicle-notice { transition: none; } }
 
 
+        /* GomezTools: compact vehicle-health card. */
+        #gt-car-alert {
+            --gt-ca-accent: #69b8c1;
+            --gt-ca-border: rgba(105,184,193,.34);
+            --gt-ca-glow: rgba(105,184,193,.13);
+            position: fixed; right: 24px; bottom: 220px; z-index: 0;
+            display: flex; align-items: center; gap: 13px;
+            width: 320px; max-width: calc(100vw - 32px); min-height: 76px;
+            box-sizing: border-box; padding: 13px 16px;
+            border: 1px solid var(--gt-ca-border); border-radius: 14px;
+            background: linear-gradient(145deg, rgba(24,29,37,.97), rgba(12,16,23,.97));
+            box-shadow: 0 8px 24px rgba(0,0,0,.34), 0 0 18px var(--gt-ca-glow), inset 0 1px 0 rgba(255,255,255,.045);
+            color: #f0f2f5; font: 600 14px/1.35 'Montserrat', sans-serif;
+            pointer-events: none; opacity: 0; visibility: hidden;
+            transform: translateY(8px) scale(.985);
+            transition: opacity .22s ease, transform .28s cubic-bezier(.2,.8,.2,1), visibility .22s;
+        }
+        #gt-car-alert.gt-visible { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
+        #gt-car-alert .gt-car-alert-icon {
+            display: flex; align-items: center; justify-content: center; flex: 0 0 42px; height: 42px;
+            border: 1px solid var(--gt-ca-border); border-radius: 12px;
+            color: var(--gt-ca-accent); background: var(--gt-ca-glow);
+        }
+        #gt-car-alert .gt-car-alert-icon svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+        #gt-car-alert .gt-car-alert-body { flex: 1; min-width: 0; }
+        #gt-car-alert .gt-car-alert-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
+        #gt-car-alert .gt-car-alert-title { color: #f0f2f5; font-size: 14px; font-weight: 700; white-space: nowrap; }
+        #gt-car-alert .gt-car-alert-value { color: var(--gt-ca-accent); font: 700 13px/1 'Montserrat', sans-serif; white-space: nowrap; }
+        #gt-car-alert .gt-car-alert-track { height: 5px; width: 100%; overflow: hidden; border-radius: 8px; background: rgba(255,255,255,.09); }
+        #gt-car-alert .gt-car-alert-fill { display: block; height: 100%; width: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--gt-ca-accent), rgba(255,255,255,.82)); transition: width .22s ease; }
+        @media (prefers-reduced-motion: reduce) { #gt-car-alert { transition: none; } }
+
+
         /* Match the rounded dashboard, with a vivid red warning accent. */
         #arizona-vehicle-notice {
             padding: 24px 18px 17px; border-radius: 16px;
@@ -3281,24 +3316,141 @@
     const noticeHp = vehicleNotice.querySelector('.notice-hp');
     const noticeFuel = vehicleNotice.querySelector('.notice-fuel');
     const activeWarnings = {hp: false, fuel: false};
+
+    // HP gets the GomezTools card; fuel keeps the original Arizona notice.
+    const gtCarAlert = document.createElement('div');
+    gtCarAlert.id = 'gt-car-alert';
+    gtCarAlert.innerHTML = '<div class="gt-car-alert-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 5.7 8a2 2 0 0 1 1.9-1.4h8.8A2 2 0 0 1 18.3 8l1.7 5.5v4a.8.8 0 0 1-.8.8h-1.1a.8.8 0 0 1-.8-.8v-1H6.7v1a.8.8 0 0 1-.8.8H4.8a.8.8 0 0 1-.8-.8z"/><path d="M4.5 13.5h15M7 10.5h.01M17 10.5h.01M7 16.5h.01M17 16.5h.01"/></svg></div><div class="gt-car-alert-body"><div class="gt-car-alert-top"><span class="gt-car-alert-title"></span><b class="gt-car-alert-value"></b></div><div class="gt-car-alert-track"><i class="gt-car-alert-fill"></i></div></div>';
+    document.body.appendChild(gtCarAlert);
+    const gtCarAlertTitle = gtCarAlert.querySelector('.gt-car-alert-title');
+    const gtCarAlertValue = gtCarAlert.querySelector('.gt-car-alert-value');
+    const gtCarAlertFill = gtCarAlert.querySelector('.gt-car-alert-fill');
+
+    let carAlertEnabled = window.__gtCarAlertInitialEnabled !== false;
+    let carAlertHideTimer = null;
+    let carAlertVehicleId = null, carAlertLowShown = false, carAlertCriticalShown = false;
+    let hpVehicleId = null, pedVehicleId = null;
+    let vehicleExitUntil = 0;
     let noticeKey = '', noticeLastShown = -Infinity, noticeUntil = 0;
+
+    function hideCarAlert() {
+        if (carAlertHideTimer !== null) clearTimeout(carAlertHideTimer);
+        carAlertHideTimer = null;
+        gtCarAlert.classList.remove('gt-visible');
+        gtCarAlert.setAttribute('aria-hidden', 'true');
+    }
+
+    function positionCarAlert() {
+        const width = gtCarAlert.offsetWidth || 320;
+        const height = gtCarAlert.offsetHeight || 76;
+        const speedoEl = document.getElementById('my-custom-speedo');
+        if (speedoEl && speedoState.visible && !speedoEl.classList.contains('speedo-hidden') && !speedoIsCovered()) {
+            const rect = speedoEl.getBoundingClientRect();
+            const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right - width));
+            const top = Math.max(12, rect.top - height - 12);
+            gtCarAlert.style.left = left + 'px';
+            gtCarAlert.style.top = top + 'px';
+            gtCarAlert.style.right = 'auto';
+            gtCarAlert.style.bottom = 'auto';
+        } else {
+            gtCarAlert.style.left = 'auto';
+            gtCarAlert.style.top = 'auto';
+            gtCarAlert.style.right = '24px';
+            gtCarAlert.style.bottom = '220px';
+        }
+    }
+
+    function showCarAlert(level, hp, maxHp) {
+        if (!carAlertEnabled) return;
+        gtCarAlertTitle.textContent = level === 'critical' ? 'Срочно в сервис' : 'Пора в сервис';
+        gtCarAlertValue.textContent = Math.round(hp) + ' HP';
+        gtCarAlertFill.style.width = Math.max(0, Math.min(100, hp / maxHp * 100)).toFixed(1) + '%';
+        positionCarAlert();
+        gtCarAlert.setAttribute('aria-hidden', 'false');
+        gtCarAlert.classList.add('gt-visible');
+        if (carAlertHideTimer !== null) clearTimeout(carAlertHideTimer);
+        carAlertHideTimer = setTimeout(() => {
+            carAlertHideTimer = null;
+            hideCarAlert();
+        }, 4000);
+    }
+
+    function checkCarAlert(now) {
+        if (!carAlertEnabled || now < vehicleExitUntil || !speedoState.visible || !speedoState.isDriver ||
+            pedVehicleId === null || hpVehicleId === null || hpVehicleId !== pedVehicleId) return;
+        const hp = Number(speedoState.hp);
+        if (!Number.isFinite(hp) || hp < 0) return;
+        const maxHp = Math.max(1000, Number(speedoState.maxHp) || 0, Number(carHp) || 0);
+        if (carAlertVehicleId !== hpVehicleId) {
+            carAlertVehicleId = hpVehicleId;
+            carAlertLowShown = false;
+            carAlertCriticalShown = false;
+        }
+        const lowThreshold = maxHp >= 4000 ? 3000 : 500;
+        const criticalThreshold = Math.min(lowThreshold * .5, maxHp * .25);
+        if (hp > lowThreshold * 1.12) {
+            carAlertLowShown = false;
+            carAlertCriticalShown = false;
+            return;
+        }
+        if (hp <= criticalThreshold && !carAlertCriticalShown) {
+            carAlertCriticalShown = true;
+            carAlertLowShown = true;
+            showCarAlert('critical', hp, maxHp);
+        } else if (hp <= lowThreshold && !carAlertLowShown) {
+            carAlertLowShown = true;
+            showCarAlert('low', hp, maxHp);
+        }
+    }
+
     function updateVehicleNotice() {
         const now = performance.now();
-        const key = speedoState.visible && speedoState.isDriver ?
-            (activeWarnings.hp ? 'hp' : '') + (activeWarnings.fuel ? 'fuel' : '') : '';
+        if (carAlertEnabled) checkCarAlert(now);
+        const canWarn = speedoState.visible && speedoState.isDriver && now >= vehicleExitUntil;
+        const showOldHp = activeWarnings.hp && !carAlertEnabled;
+        const key = canWarn ? (showOldHp ? 'hp' : '') + (activeWarnings.fuel ? 'fuel' : '') : '';
         if (!key) {
             vehicleNotice.classList.remove('notice-visible');
             noticeKey = ''; noticeUntil = 0;
             return;
         }
-        noticeHp.textContent = activeWarnings.hp ? '\u041f\u043e\u0440\u0430 \u0432 \u0441\u0435\u0440\u0432\u0438\u0441 \u2014 \u043f\u0440\u043e\u0447\u043d\u043e\u0441\u0442\u044c ' + Math.round(speedoState.hp) + ' HP.' : '';
-        noticeFuel.textContent = activeWarnings.fuel ? '\u041f\u043e\u0440\u0430 \u0437\u0430\u043f\u0440\u0430\u0432\u0438\u0442\u044c\u0441\u044f \u2014 \u043e\u0441\u0442\u0430\u043b\u043e\u0441\u044c ' + Math.round(speedoState.fuel) + ' \u043b.' : '';
+        noticeHp.textContent = showOldHp ? 'Пора в сервис — прочность ' + Math.round(speedoState.hp) + ' HP.' : '';
+        noticeFuel.textContent = activeWarnings.fuel ? 'Пора заправиться — осталось ' + Math.round(speedoState.fuel) + ' л.' : '';
         if (key !== noticeKey || now - noticeLastShown >= 45000) {
             noticeLastShown = now; noticeUntil = now + 6000;
         }
         noticeKey = key;
         vehicleNotice.classList.toggle('notice-visible', now < noticeUntil);
     }
+
+    window.__gtCarAlertSet = function(value) {
+        const next = Boolean(value);
+        if (next === carAlertEnabled) return;
+        carAlertEnabled = next;
+        if (next) {
+            carAlertVehicleId = null;
+            carAlertLowShown = false;
+            carAlertCriticalShown = false;
+        } else {
+            hideCarAlert();
+        }
+        updateVehicleNotice();
+    };
+
+    window.__gtCarAlertTheme = function(kind) {
+        const palettes = {
+            usual:  { accent: '#69b8c1', border: 'rgba(105,184,193,.34)', glow: 'rgba(105,184,193,.13)' },
+            winter: { accent: '#a9dff2', border: 'rgba(169,223,242,.38)', glow: 'rgba(169,223,242,.15)' },
+            sakura: { accent: '#ee9fc2', border: 'rgba(238,159,194,.38)', glow: 'rgba(238,159,194,.15)' },
+            cosmo:  { accent: '#a99bff', border: 'rgba(169,155,255,.38)', glow: 'rgba(169,155,255,.16)' }
+        };
+        const palette = palettes[kind] || palettes.usual;
+        gtCarAlert.style.setProperty('--gt-ca-accent', palette.accent);
+        gtCarAlert.style.setProperty('--gt-ca-border', palette.border);
+        gtCarAlert.style.setProperty('--gt-ca-glow', palette.glow);
+    };
+
+    window.__gtCarAlertTheme(window.__gtCarAlertInitialTheme || 'usual');
     setInterval(updateVehicleNotice, 1000);
 
     const warningIcons = new WeakMap();
@@ -3316,7 +3468,6 @@
             old.textContent = active ? '\u26a0' : warningIcons.get(old);
         }
     }
-    let hpVehicleId = null;
     let prevSpeedoHp = -1;
     function updateSpeedoHP() {
         if (!dom.hpVal || (speedoState.hp + ":" + speedoState.maxHp) === prevSpeedoHp) return;
@@ -3449,6 +3600,7 @@
         speedoState.hp = val;
         if (val > speedoState.maxHp) speedoState.maxHp = val;
         updateSpeedoHP();
+        checkCarAlert(performance.now());
     };
 
     const origOnVehLights = window.cef.onVehLights;
@@ -3475,19 +3627,34 @@
     const origOnPedDriver = window.cef.onPedDriver;
     window.cef.onPedDriver = (pedId, isDriver) => {
         if (origOnPedDriver) try { origOnPedDriver(pedId, isDriver); } catch(e) {}
+        const now = performance.now();
         const drv = Boolean(isDriver);
+        if (!drv && speedoState.isDriver) vehicleExitUntil = now + 1100;
         speedoState.isDriver = drv;
         speedoState.visible = drv;
         updateSpeedoVisibility();
+        if (!drv) {
+            hpVehicleId = null;
+            hideCarAlert();
+        }
+        updateVehicleNotice();
     };
 
     const origOnPedVehicle = window.cef.onPedVehicle;
     window.cef.onPedVehicle = (vehId, inVehicle) => {
         if (origOnPedVehicle) try { origOnPedVehicle(vehId, inVehicle); } catch(e) {}
         if (!inVehicle) {
+            vehicleExitUntil = performance.now() + 1100;
+            pedVehicleId = null;
+            hpVehicleId = null;
             speedoState.isDriver = false;
             speedoState.visible = false;
             updateSpeedoVisibility();
+            hideCarAlert();
+            updateVehicleNotice();
+        } else {
+            pedVehicleId = vehId;
+            hpVehicleId = null; // wait for this vehicle's fresh HP event
         }
     };
 
@@ -3756,7 +3923,7 @@
     // order. So our layers get z-index 0 and are kept as the FIRST children of <body>: then every
     // Arizona element that comes later in the page (all its windows) paints above them.
     // The settings menu and toasts are not touched: they stay on top.
-    const BOTTOM_LAYER_IDS = ['my-custom-hud', 'my-custom-speedo', 'arizona-radar-frame', 'arz-online-banner', 'arizona-vehicle-notice', 'hud-green-zone'];
+    const BOTTOM_LAYER_IDS = ['my-custom-hud', 'my-custom-speedo', 'arizona-radar-frame', 'arz-online-banner', 'arizona-vehicle-notice', 'gt-car-alert', 'hud-green-zone'];
     (function installBottomLayers() {
         let style = document.getElementById('arz-bottom-layers-style');
         if (!style) {
