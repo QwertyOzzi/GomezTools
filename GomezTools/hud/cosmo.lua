@@ -32,6 +32,7 @@ local WHY = {
     file    = 'нет файла %s или он испорчен, обнови тулс ещё раз',
     shader  = 'видеокарта не приняла шейдеры',
     memory  = 'видеокарта не взяла картинки',
+    room    = 'игре не хватило памяти. Перезайди в игру и включи снова',
     refused = 'видеокарта отказалась рисовать',
     later   = 'видеокарта всё время занята',
 }
@@ -92,10 +93,12 @@ end
 -- Не вышло: возвращаем обычный и в настройках, иначе всё это повторялось бы при каждой поездке.
 local function fail(why)
     local kind = KINDS[cfg.speedoKind] or KINDS.cosmo
+    local known, all, most = pcall(G.win.room) -- в журнал всегда: по этой строке видно, хватило ли игре места
+    U.log(('%s: %s. Свободно памяти %s МБ, самый большой кусок %s МБ'):format(kind.name, tostring(why), known and all or '?', known and most or '?'))
+    if not WHY[why] and tostring(why):find('not enough memory', 1, true) then why = 'room' end
     if WHY[why] then
         G.chat.warn(('%s не включился: %s. Вернул обычный'):format(kind.name, WHY[why]:format(kind.file)), 'HUD')
     else
-        U.log(kind.name .. ': ' .. tostring(why))
         G.chat.warn(kind.name .. ' не сработал, ошибка записана в moonloader.log. Вернул обычный', 'HUD')
     end
     cosmo.pick('usual')

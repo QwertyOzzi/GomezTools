@@ -28,7 +28,7 @@ updater.site = 'https://github.com/' .. REPO
 local NEWS_URL = 'https://raw.githubusercontent.com/' .. REPO .. '/main/GomezTools/NEWS.md'
 local ZIP_URL = 'https://codeload.github.com/' .. REPO .. '/zip/refs/heads/main'
 local ASK, ASK_OPEN = 6 * 3600, 600 -- сек между вопросами: сам по себе и когда открыта страница
-local MOST = 134217728 -- больше столько распакованного не берём. До 1.13 было 32 МБ, см. PROJECT_MAP.md
+local MOST = 134217728 -- больше столько распакованного не берём. До 1.13 включительно было 32 МБ, см. PROJECT_MAP.md
 local TYPES = { lua = true, js = true, md = true, txt = true, ps1 = true, c = true, bin = true }
 
 if cfg.version ~= G.version then
@@ -428,6 +428,7 @@ local function run(version, collect)
             wait(300)
         end)
         if not ok then
+            if tostring(why):find('not enough memory', 1, true) then why = 'Игре не хватило памяти. Ничего не сломалось: перезайди в игру и попробуй сразу после входа' end
             updater.step, updater.failed = nil, tostring(why)
             U.log('обновление: ' .. tostring(why))
         elseif cfg.restart then

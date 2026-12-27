@@ -97,7 +97,7 @@ local function block(s, letters, far)
     local out, size = s.out, s.size
     while true do
         if s.done >= s.pause then
-            s.pause = s.done + s.every
+            s.pause = s.done + REST
             s.rest()
         end
         local value = symbol(s, letters)
@@ -147,10 +147,9 @@ local function dynamic(s)
     block(s, codes(lengths, 0, letters), codes(lengths, letters, far))
 end
 
--- every: через сколько байт отдыхать, без него как обычно. Ошибка в данных это error, лови её через pcall.
-local function inflate(source, at, packed, size, rest, every)
-    every = every or REST
-    local s = { rest = rest, every = every, pause = rest and every or math.huge, source = source, at = at, stop = at + packed, bits = 0, have = 0, out = ffi.new('uint8_t[?]', math.max(size, 1)), done = 0, size = size }
+-- out: куда распаковать, без него место найдём сами. Ошибка в данных это error, лови её через pcall.
+local function inflate(source, at, packed, size, rest, out)
+    local s = { rest = rest, pause = rest and REST or math.huge, source = source, at = at, stop = at + packed, bits = 0, have = 0, out = out or ffi.new('uint8_t[?]', math.max(size, 1)), done = 0, size = size }
     repeat
         local final, kind = need(s, 1), need(s, 2)
         if kind == 0 then

@@ -42,31 +42,22 @@ end
 function draw.lost() if set and set.fragile then draw.free() end end
 
 local locked = ffi.new('struct { int pitch; void *bits; }')
-local function picture(device, about, bytes)
+local function blank(device, about) -- пустая картинка нужного размера
     local create, format = method(device, DEVICE.texture), FORMATS[about.f]
-    local object = taken(create(device, about.w, about.h, #about.levels, 0, format, MANAGED, box, nil))
+    local object = taken(create(device, about.w, about.h, about.levels, 0, format, MANAGED, box, nil))
     if not object then -- устройство нового образца так не умеет, тогда по-другому
-        object = taken(create(device, about.w, about.h, #about.levels, DYNAMIC, format, DEFAULT, box, nil))
-        if not object then return end
-        set.fragile = true
-    end
-    for i, level in ipairs(about.levels) do
-        local w, h = math.max(1, math.floor(about.w / 2 ^ (i - 1))), math.max(1, math.floor(about.h / 2 ^ (i - 1)))
-        local block = BLOCK[about.f]
-        local rows, row = block and math.ceil(h / 4) or h, block and math.ceil(w / 4) * block or w * POINT[about.f]
-        if method(object, LOCK)(object, i - 1, locked, nil, 0) < 0 then release(object) return end
-        local to, from = ffi.cast('char *', locked.bits), bytes + level[1]
-        for y = 0, rows - 1 do ffi.copy(to + y * locked.pitch, from + y * row, row) end
-        method(object, UNLOCK)(object, i - 1)
+        object = taken(create(device, about.w, about.h, about.levels, DYNAMIC, format, DEFAULT, box, nil))
+        set.fragile = object and true
     end
     return object
 end
 
--- Файл на 11 МБ и девять картинок за один кадр дёрнули бы игру, поэтому загрузка разложена на шаги: кусок файла, шейдер,
--- картинка. Под конец каждый шейдер один раз рисует пустоту: видеокарта собирает его, когда он нужен впервые, и лучше сейчас,
+-- В .bin первая строка JSON, дальше кусочки: сначала код шейдеров, потом картинки, каждый сжат отдельно и не больше 128 КБ.
+-- Читаем и распаковываем их по одному прямо в видеокарту. Держать файл в памяти целиком нельзя: игра 32-битная, свободное место
+-- в ней раздроблено, и сплошного куска даже на 13 МБ может не найтись. Заодно игра не дёргается: за кадр один шаг.
+-- Под конец каждый шейдер один раз рисует пустоту: видеокарта собирает его, когда он нужен впервые, и лучше сейчас,
 -- чем на ходу. Шаг отвечает true, 'again' (ещё не всё, зови снова) или nil и причину.
-local PIECE = 1048576
-local PORTION = 131072 -- сколько распаковать за шаг, это пара миллисекунд
+local PORTION = 131072 -- сколько распакованного отдаём за кадр, это пара миллисекунд
 local warm -- ниже, рядом с рисованием
 
 -- Рой: по шесть вершин на вещь, в вершине четыре случайных числа и угол квадрата. Лежит на видеокарте, каждый кадр не меняется.
@@ -100,80 +91,86 @@ local function swarm(device)
 end
 
 local function plan(device)
-    local read = G.win.pieces(FILE, PIECE)
-    if not read then return nil, 'file' end
+    local file = io.open(FILE, 'rb')
+    local head = file and file:read('*l')
+    local info = head and U.json.decode(head)
+    if type(info) ~= 'table' or not info.parts or not info.code then
+        if file then file:close() end
+        return nil, 'file'
+    end
     set = { device = device, textures = {}, shaders = {} }
     left = { at = 1 }
+    function left.close()
+        if file then file:close() end
+        file = nil
+    end
     local function later(step) left[#left + 1] = step end
-    local info, bytes, size, have, flat
 
-    local function whole() -- файл прочитан: остальные шаги уже по списку из него
-        for name, place in pairs(info.shaders) do
-            later(function()
-                local code = ffi.new('uint32_t[?]', place[2] / 4) -- код должен лежать ровно, по четыре байта
-                ffi.copy(code, bytes + place[1], place[2])
-                local shader = taken(method(device, VERTEX[name] and DEVICE.vertex or DEVICE.pixel)(device, code, box))
-                if not shader then return nil, 'shader' end
-                set.shaders[name] = shader
-                return true
-            end)
-        end
-        later(function() -- шесть четвёрок чисел: место и пять TEXCOORD
-            local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[7]')
-            for i = 0, 5 do parts[i] = { 0, i * 16, 3, 0, i == 0 and 0 or 5, math.max(0, i - 1) } end
-            parts[6] = { 255, 0, 17, 0, 0, 0 }
-            set.layout = taken(method(device, DEVICE.layout)(device, parts, box))
-            if not set.layout then return nil, 'shader' end
-            return true
-        end)
-        if kit.flakes then later(function() return swarm(device) end) end
-        for name, about in pairs(info.tex) do
-            later(function()
-                set.textures[name] = picture(device, about, bytes)
-                if not set.textures[name] then return nil, 'memory' end
-                return true
-            end)
-        end
-        for name in pairs(info.shaders) do
-            if not VERTEX[name] then later(function() return warm(device, name) end) end
-        end
-        draw.glyphs, draw.nozzles, draw.cars = info.glyphs, info.nozzles, info.cars
+    local out = ffi.new('uint8_t[?]', math.max(info.most, info.code[2])) -- место под один распакованный кусок
+    local function unpacked(packed, size)
+        local text = file:read(packed)
+        if not text or #text < packed then return nil, 'file' end
+        local ok, why, done = pcall(G.zip.inflate, ffi.cast('const uint8_t *', text), 0, #text, size, nil, out)
+        if ok and done == size then return true end
+        U.log(('%s: кусок не распаковался, %s'):format(kit.file, tostring(ok and done or why)))
+        return nil, 'file'
     end
 
+    local code
     later(function()
-        local buffer, count = read()
-        if not buffer then return nil, 'file' end
-        local from = 0
-        if not info then -- в первом куске первая строка: что где лежит
-            local head = ffi.string(buffer, math.min(count, 65536)):match('^([^\n]+)\n')
-            info = head and U.json.decode(head)
-            if type(info) ~= 'table' or not info.tex or not info.shaders then return nil, 'file' end
-            from, size, have = #head + 1, 0, 0
-            for _, place in pairs(info.shaders) do size = math.max(size, place[1] + place[2]) end
-            for _, about in pairs(info.tex) do for _, level in ipairs(about.levels) do size = math.max(size, level[1] + level[2]) end end
-            if info.packed then flat, size = size, info.packed end -- сжат целиком: packed это сколько байт в файле
-            bytes = ffi.new('char[?]', size)
-        end
-        local take = math.min(count - from, size - have)
-        ffi.copy(bytes + have, buffer + from, take)
-        have = have + take
-        if have < size then return count == PIECE and 'again' or nil, 'file' end -- файл короче, чем обещает
-        left.close()
-        if not flat then whole() return true end
-        -- Сжатый файл: дальше распаковка, тоже понемногу. Отдыхает она прямо внутри себя, поэтому живёт в сопрограмме.
-        local work = coroutine.create(function() return G.zip.inflate(ffi.cast('const uint8_t *', bytes), 0, size, flat, coroutine.yield, PORTION) end)
-        later(function()
-            local ok, out, done = coroutine.resume(work)
-            if not ok or coroutine.status(work) == 'dead' and done ~= flat then return nil, 'file' end
-            if coroutine.status(work) ~= 'dead' then return 'again' end
-            bytes = ffi.cast('char *', out)
-            left.keep = out -- указатель память не держит, а картинки берут из неё ещё много кадров
-            whole()
-            return true
-        end)
+        local ok, why = unpacked(info.code[1], info.code[2])
+        if not ok then return nil, why end
+        code = ffi.new('uint32_t[?]', info.code[2] / 4) -- код должен лежать ровно, по четыре байта
+        ffi.copy(code, out, info.code[2])
         return true
     end)
-    function left.close() while read() do end end -- файл закрывается, когда дочитан
+    for name, place in pairs(info.shaders) do
+        later(function()
+            local shader = taken(method(device, VERTEX[name] and DEVICE.vertex or DEVICE.pixel)(device, code + place[1] / 4, box))
+            if not shader then return nil, 'shader' end
+            set.shaders[name] = shader
+            return true
+        end)
+    end
+    later(function() -- шесть четвёрок чисел: место и пять TEXCOORD
+        local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[7]')
+        for i = 0, 5 do parts[i] = { 0, i * 16, 3, 0, i == 0 and 0 or 5, math.max(0, i - 1) } end
+        parts[6] = { 255, 0, 17, 0, 0, 0 }
+        set.layout = taken(method(device, DEVICE.layout)(device, parts, box))
+        if not set.layout then return nil, 'shader' end
+        return true
+    end)
+    if kit.flakes then later(function() return swarm(device) end) end
+
+    local at = 0
+    later(function()
+        local given = 0
+        while at < #info.parts and given < PORTION do
+            at = at + 1
+            local part = info.parts[at] -- { картинка, какая копия, с какого ряда, сколько рядов, байт в файле }
+            local name, copy, from, rows = part[1], part[2], part[3], part[4]
+            local about = info.tex[name]
+            local object = set.textures[name] or blank(device, about)
+            if not object then return nil, 'memory' end
+            set.textures[name] = object
+            local w, block = math.max(1, math.floor(about.w / 2 ^ copy)), BLOCK[about.f]
+            local row = block and math.ceil(w / 4) * block or w * POINT[about.f] -- у сжатых ряд это квадраты 4x4
+            local ok, why = unpacked(part[5], rows * row)
+            if not ok then return nil, why end
+            if method(object, LOCK)(object, copy, locked, nil, 0) < 0 then return nil, 'memory' end
+            local to = ffi.cast('uint8_t *', locked.bits) + from * locked.pitch
+            for y = 0, rows - 1 do ffi.copy(to + y * locked.pitch, out + y * row, row) end
+            method(object, UNLOCK)(object, copy)
+            given = given + rows * row
+        end
+        if at < #info.parts then return 'again' end
+        left.close()
+        return true
+    end)
+    for name in pairs(info.shaders) do
+        if not VERTEX[name] then later(function() return warm(device, name) end) end
+    end
+    draw.glyphs, draw.nozzles, draw.cars = info.glyphs, info.nozzles, info.cars
     return true
 end
 
@@ -187,7 +184,7 @@ local function advance(device) -- один шаг
 end
 jit.off(advance, true)
 jit.off(plan, true)
-jit.off(picture, true)
+jit.off(blank, true)
 jit.off(swarm, true)
 
 -------------------------------------------------------------------- вершины

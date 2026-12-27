@@ -126,6 +126,17 @@ function win.readable(at, size)
     return true
 end
 
+-- Сколько у игры свободной памяти: всего и самый большой сплошной кусок, в МБ. Игра 32-битная, место раздроблено.
+function win.room()
+    memory = memory or ffi.new('gt_memory')
+    local at, all, most = 0x10000, 0, 0
+    while at < 0xFFFF0000 and kernel.gt_memoryAbout(ffi.cast('void*', at), memory, ffi.sizeof(memory)) ~= 0 do
+        if memory.state == 0x10000 then all, most = all + memory.size, math.max(most, memory.size) end
+        at = tonumber(ffi.cast('uintptr_t', memory.base)) + memory.size
+    end
+    return math.floor(all / 1048576), math.floor(most / 1048576)
+end
+
 function win.ticks() return tonumber(kernel.GetTickCount()) end
 function win.processId() return tonumber(kernel.gt_processId()) end -- свой у каждого запуска игры
 
