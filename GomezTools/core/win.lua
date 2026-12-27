@@ -51,6 +51,7 @@ ffi.cdef [[
         unsigned long mode, unsigned long flags, void* sample) __asm__("CreateFileW");
     int __stdcall gt_readFile(void* handle, void* buffer, unsigned long size, unsigned long* done, void* overlapped) __asm__("ReadFile");
     int __stdcall gt_writeFile(void* handle, const void* buffer, unsigned long size, unsigned long* done, void* overlapped) __asm__("WriteFile");
+    int __stdcall gt_seekFile(void* handle, long long to, long long* now, unsigned long from) __asm__("SetFilePointerEx");
     int __stdcall gt_fileSize(void* handle, long long* size) __asm__("GetFileSizeEx");
     int __stdcall gt_getTimes(void* handle, gt_filetime* created, gt_filetime* accessed, gt_filetime* modified) __asm__("GetFileTime");
     int __stdcall gt_setTimes(void* handle, const gt_filetime* created, const gt_filetime* accessed, const gt_filetime* modified) __asm__("SetFileTime");
@@ -184,6 +185,42 @@ function win.pieces(path, size)
     end
 end
 
+-- Читать файл с любого места, не забирая его в память. read(at, count): байты в своём буфере или nil, если их там нет.
+function win.reader(path)
+    local handle = kernel.gt_openFile((win.wide(path)), 0x80000000, 7, nil, 3, 0x80, nil)
+    if handle == INVALID or handle == nil then return end
+    local size, done = ffi.new('long long[1]'), ffi.new('unsigned long[1]')
+    local source = { size = kernel.gt_fileSize(handle, size) ~= 0 and tonumber(size[0]) or 0 }
+    function source.read(at, count)
+        if not handle or at < 0 or count < 0 or at + count > source.size then return end
+        local buffer = ffi.new('uint8_t[?]', count + 1)
+        if count == 0 then return buffer end
+        if kernel.gt_seekFile(handle, at, nil, 0) == 0 or kernel.gt_readFile(handle, buffer, count, done, nil) == 0 or done[0] ~= count then return end
+        return buffer
+    end
+    function source.close()
+        if handle then kernel.CloseHandle(handle) end
+        handle = nil
+    end
+    return source
+end
+
+-- Одинаковые ли два файла. Сравниваем кусочками.
+function win.same(one, two)
+    local a, b = win.reader(one), win.reader(two)
+    local same = a ~= nil and b ~= nil and a.size == b.size
+    local at = 0
+    while same and at < a.size do
+        local count = math.min(65536, a.size - at)
+        local x, y = a.read(at, count), b.read(at, count)
+        same = x ~= nil and y ~= nil and ffi.string(x, count) == ffi.string(y, count)
+        at = at + count
+    end
+    if a then a.close() end
+    if b then b.close() end
+    return same
+end
+
 -- Когда файл меняли в последний раз, с точностью до сотен наносекунд. nil, если его нет или он занят.
 function win.modified(path)
     local handle = kernel.gt_openFile((win.wide(path)), 0x80000000, 7, nil, 3, 0x80, nil)
@@ -194,12 +231,14 @@ function win.modified(path)
     return ok and time or nil
 end
 
--- Записать файл сразу на место. time: какое время изменения ему поставить, без него будет нынешнее.
-function win.putFile(path, text, time)
+-- Записать файл сразу на место. time: какое время изменения ему поставить, без него будет нынешнее. text: строка или
+-- байты, тогда size говорит, сколько их.
+function win.putFile(path, text, time, size)
+    size = size or #text
     local handle = kernel.gt_openFile((win.wide(path)), 0x40000000, 0, nil, 2, 0x80, nil)
     if handle == INVALID or handle == nil then return refused() end
     local done = ffi.new('unsigned long[1]')
-    local ok = #text == 0 or kernel.gt_writeFile(handle, text, #text, done, nil) ~= 0 and done[0] == #text
+    local ok = size == 0 or kernel.gt_writeFile(handle, text, size, done, nil) ~= 0 and done[0] == size
     if not ok then refused() end
     if ok and time then kernel.gt_setTimes(handle, nil, nil, time) end
     kernel.CloseHandle(handle)
@@ -216,7 +255,19 @@ function win.writeFile(path, text, time)
     return whole and win.putFile(path, text, time)
 end
 
-function win.copyFile(from, to) return kernel.gt_copyFile((win.wide(from)), (win.wide(to)), 0) ~= 0 end
+function win.copyFile(from, to)
+    if kernel.gt_copyFile((win.wide(from)), (win.wide(to)), 0) ~= 0 then return true end
+    return refused()
+end
+
+-- Поставить на место готовый файл: так же бережно, как writeFile, но без чтения в память.
+function win.placeFile(from, to)
+    local temp = to .. '.new'
+    local whole = win.copyFile(from, temp)
+    if whole and win.replaceFile(temp, to) then return true end
+    win.deleteFile(temp)
+    return whole and win.copyFile(from, to)
+end
 function win.deleteFile(path, page) return kernel.DeleteFileW((win.wide(path, page))) ~= 0 end
 function win.dropFolder(path) return kernel.gt_removeFolder((win.wide(path))) ~= 0 end -- только пустую, полную Windows не отдаст
 function win.makeFolder(path)

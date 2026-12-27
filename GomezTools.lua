@@ -12,7 +12,7 @@
 
 script_name('GomezTools')
 script_author('Zagomez')
-script_version('1.14.3')
+script_version('1.14.4')
 script_description('HUD, журнал денег, плашки ников, анти-АФК, OBS, гос. волна, «Тебя зовут» и жалобы на форум в одном скрипте')
 
 -- Папка проекта и порядок загрузки. Общие части идут первыми, блоки после них.
@@ -22,7 +22,7 @@ local CORE   = { 'win', 'util', 'store', 'theme', 'events', 'net', 'web', 'zip',
 local BLOCKS = { 'hud', 'money', 'nicks', 'afk', 'obs', 'gov', 'call', 'forum' }
 
 local G = {
-    version = '1.14.3',
+    version = '1.14.4',
     root    = getWorkingDirectory() .. '\\' .. FOLDER,
     blocks  = {},   -- загруженные блоки по порядку
     byId    = {},   -- они же по имени
@@ -68,13 +68,24 @@ local function replace(path, text)
     if not (ok and done) then writeAll(path, text) end
 end
 
+-- Кусочками: в старых версиях есть файлы на 13 МБ, целиком в память игры они не лезут.
+local function copyOver(from, to)
+    local source = io.open(from, 'rb')
+    local target = source and io.open(to, 'wb')
+    if target then
+        for piece in function() return source:read(65536) end do target:write(piece) end
+        target:close()
+    end
+    if source then source:close() end
+end
+
 local function goBack(why)
     local list = back and readAll(back .. '\\files.txt')
     if not list then return false end
     for name in list:gmatch('[^\r\n]+') do
         name = name:gsub('/', '\\')
-        local text = readAll(back .. '\\' .. name)
-        if text then replace(getWorkingDirectory() .. '\\' .. name, text) end
+        local from, to = back .. '\\' .. name, getWorkingDirectory() .. '\\' .. name
+        if name == FOLDER .. '.lua' then replace(to, readAll(from) or readAll(to)) else copyOver(from, to) end
     end
     writeAll(NOTE, ('state=returned\nversion=%s\nwhy=%s\n'):format(field 'version' or '?', tostring(why):match('^[^\r\n]*')))
     return true

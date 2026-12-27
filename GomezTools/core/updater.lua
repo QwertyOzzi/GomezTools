@@ -5,6 +5,7 @@
 -- не поднимется, её запустит core\restart.lua: на время перезапуска он работает отдельным скриптом.
 local G = ...
 local U, win, zip = G.util, G.win, G.zip
+local ffi = require 'ffi'
 
 local cfg = G.store.section('update', { watch = true, github = true, restart = true, told = '', version = '', since = 0, asked = 0 })
 
@@ -16,6 +17,7 @@ local updater = { cfg = cfg, found = nil, same = nil, trouble = nil, step = nil,
 local HOME = win.ansiToUtf8(getWorkingDirectory()) -- папка moonloader
 local DATA = win.ansiToUtf8(G.store.folder)
 local STORE = DATA .. '\\versions'
+local FRESH = STORE .. '\\new' -- сюда распаковываем новую версию, прежде чем трогать старую
 local NOTE = G.store.folder .. '\\update.txt'
 local LOADER = 'GomezTools.lua'
 local KEEP = 3
@@ -65,6 +67,18 @@ end
 
 ---------------------------------------------------------------------- архив
 
+local function inside(root, name) return root .. '\\' .. name:gsub('/', '\\') end
+
+-- Только что записанный файл первым делом открывает антивирус, и Windows пару мгновений не даёт его трогать.
+-- Поэтому после отказа ждём и пробуем снова, всего до трёх секунд.
+local function patient(fn, ...)
+    for _ = 1, 30 do
+        if fn(...) then return true end
+        wait(100)
+    end
+    return fn(...)
+end
+
 -- В архиве с GitHub всё лежит в одной папке GomezTools-main, а рядом с проектом описание и лицензия. Ответ: имя
 -- этой папки или пусто, если архив обычный.
 local function rootOf(list)
@@ -75,13 +89,11 @@ local function rootOf(list)
     return ''
 end
 
--- Открыть архив и убедиться, что внутри только проект. Ответ { version, files, data, news } или nil и причина.
-local function open(path, data)
-    data = data or win.readFile(path)
-    if not data then return nil, 'не открывается' end
-    local list, why = zip.list(data)
+-- Убедиться, что внутри только проект. Ответ { version, files, news, source } или nil и причина.
+local function inspect(source)
+    local list, why = zip.list(source)
     if not list then return nil, why end
-    local pack, total, root = { files = {}, data = data }, 0, rootOf(list)
+    local pack, total, root = { files = {}, source = source }, 0, rootOf(list)
     for _, item in ipairs(list) do
         local aside = false
         if root ~= '' then
@@ -102,12 +114,22 @@ local function open(path, data)
         end
     end
     if not pack.loader then return nil, 'в нём нет GomezTools.lua' end
-    local loader, reason = zip.read(data, pack.loader)
+    local loader, reason = zip.read(source, pack.loader)
     if not loader then return nil, reason end
     pack.version = versionOf(loader)
     if not pack.version then return nil, 'не видно номера версии' end
-    pack.news = newsAfter(pack.newsItem and zip.read(data, pack.newsItem), G.version)
+    pack.news = newsAfter(pack.newsItem and zip.read(source, pack.newsItem), G.version)
     return pack
+end
+
+-- Открыть архив. Открылся: файл занят, пока не закроешь pack.source.
+local function open(path)
+    local source = win.reader(path)
+    if not source then return nil, 'не открывается' end
+    local ok, pack, why = pcall(inspect, source)
+    if ok and pack then return pack end
+    source.close()
+    return nil, tostring(ok and why or pack)
 end
 
 -- Проверка без запуска: каждый файл Lua читается без ошибок.
@@ -119,18 +141,29 @@ end
 
 local function rest() wait(0) end
 
--- Все файлы архива: { имя -> содержимое } и список имён или nil и причина. По файлу за кадр, а большой ещё и по частям.
-local function unpackAll(pack)
-    local names, texts = {}, {}
+-- Распаковать и сверить все файлы архива. Ответ: список имён или nil и причина. По файлу за кадр, а большой ещё и по частям.
+-- folder: куда их положить, без него только проверяем. В памяти всегда лежит один файл, не больше.
+local function unpackAll(pack, folder)
+    local names = {}
     for _, item in ipairs(pack.files) do
-        local text, why = zip.read(pack.data, item, rest)
-        if not text then return nil, why end
-        local good, reason = compiles(item.name, text)
-        if not good then return nil, reason end
-        names[#names + 1], texts[item.name] = item.name, text
+        local data, size = zip.unpack(pack.source, item, rest)
+        if not data then return nil, size end
+        if item.name:find('%.lua$') then
+            local good, reason = compiles(item.name, ffi.string(data, size))
+            if not good then return nil, reason end
+        end
+        if folder then
+            local target = inside(folder, item.name)
+            if not (patient(win.makeFolders, target:match('^(.+)\\')) and patient(win.putFile, target, data, nil, size)) then
+                return nil, ('Не распаковался %s: %s'):format(item.name, win.why())
+            end
+        end
+        names[#names + 1] = item.name
+        data = nil
+        if size > 1048576 then collectgarbage() end
         wait(0)
     end
-    return names, texts
+    return names
 end
 
 ------------------------------------------------------------------- «Загрузки»
@@ -152,7 +185,12 @@ local function verify(entry)
     G.events.thread(nil, function()
         local pack, why = open(entry.path)
         local names, reason
-        if pack then names, reason = unpackAll(pack) end
+        if pack then
+            local ok
+            ok, names, reason = pcall(unpackAll, pack)
+            if not ok then names, reason = nil, tostring(names) end
+            pack.source.close()
+        end
         checking = nil
         if names then entry.whole = true else entry.version, entry.why = nil, why or reason end
         updater.look()
@@ -171,7 +209,10 @@ function updater.look()
             if not item.folder and (not entry or entry.time ~= item.time or entry.size ~= item.size) then
                 local pack, why = open(path)
                 entry = { path = path, name = item.name, time = item.time, size = item.size, why = why }
-                if pack then entry.version, entry.news, entry.at = pack.version, pack.news, win.unixTime(item.time) end
+                if pack then
+                    entry.version, entry.news, entry.at = pack.version, pack.news, win.unixTime(item.time)
+                    pack.source.close()
+                end
                 known[path] = entry
             end
             if entry and entry.version then
@@ -213,11 +254,11 @@ function updater.ask()
     end, 20)
 end
 
--- Скачать архив ветки. Зовём из потока установки: ждёт, пока докачается.
+-- Скачать архив ветки. Зовём из потока установки: ждёт, пока докачается. Ответ: где он лежит, удалить его надо самим.
 local function download()
     local net, body, over = updater.net, nil, false
     net.state = 'loading'
-    G.web.get(nil, ('%s?t=%d'):format(ZIP_URL, os.time()), function(data) body, over = data, true end, 180, true)
+    G.web.get(nil, ('%s?t=%d'):format(ZIP_URL, os.time()), function(path) body, over = path and win.ansiToUtf8(path), true end, 180, true)
     while not over do wait(50) end
     net.state = nil
     return body
@@ -233,18 +274,6 @@ local function projectFiles(root)
         if name == LOADER or name:find('^GomezTools/') and not name:find('^GomezTools/data/') and not name:find('..', 1, true) then list[#list + 1] = name end
     end
     return list
-end
-
-local function inside(root, name) return root .. '\\' .. name:gsub('/', '\\') end
-
--- Только что записанный файл первым делом открывает антивирус, и Windows пару мгновений не даёт его трогать.
--- Поэтому после отказа ждём и пробуем снова, всего до трёх секунд.
-local function patient(fn, ...)
-    for _ = 1, 30 do
-        if fn(...) then return true end
-        wait(100)
-    end
-    return fn(...)
 end
 
 -- Всё, что лежит в data\versions: { path, name, info }. У недописанной копии info нет.
@@ -278,8 +307,8 @@ function updater.refresh()
 end
 
 -- Копия того, что стоит сейчас. Ответ: папка копии или nil и причина. Прежняя копия этой же версии остаётся,
--- пока новая не готова, поэтому у папки бывает номер: 1.10-2.
-local function backup()
+-- пока новая не готова, поэтому у папки бывает номер: 1.10-2. needed: копия, из которой сейчас возвращаемся, её не трогаем.
+local function backup(needed)
     local names = projectFiles(HOME)
     if #names == 0 then return nil, 'В проекте нет списка файлов files.txt' end
     local folder, count = STORE .. '\\' .. G.version, 1
@@ -290,10 +319,9 @@ local function backup()
     end
     local copied, trouble = {}, nil
     for _, name in ipairs(names) do
-        local source, text = inside(HOME, name), nil
+        local source, target = inside(HOME, name), inside(folder, name)
         if win.kind(source) == 'file' then
-            if not patient(function() text = win.readFile(source) return text end) then trouble = 'Не читается ' .. name break end
-            if not save(name, text) then trouble = ('Не записалась копия %s: %s'):format(name, win.why()) break end
+            if not (patient(win.makeFolders, target:match('^(.+)\\')) and patient(win.copyFile, source, target)) then trouble = ('Не записалась копия %s: %s'):format(name, win.why()) break end
             copied[#copied + 1] = name
             wait(0)
         end
@@ -311,17 +339,23 @@ local function backup()
         if copy.path ~= folder and (not copy.info or copy.info.version == G.version) then win.removeTree(copy.path) end
     end
     updater.refresh()
-    for i = KEEP, #updater.versions do win.removeTree(updater.versions[i].path) end -- вместе с новой копией останется KEEP
+    for i = KEEP, #updater.versions do
+        if updater.versions[i].path ~= needed then win.removeTree(updater.versions[i].path) end
+    end -- вместе с новой копией останется KEEP
     updater.refresh()
     return folder
 end
 
 --------------------------------------------------------------------- установка
 
-local function put(name, text, time)
-    local target = inside(HOME, name)
-    if win.readFile(target) == text then return true end
-    return win.makeFolders(target:match('^(.+)\\')) and win.writeFile(target, text, time)
+-- Файл проекта из папки root на своё место. time: какое время изменения оставить, это нужно только загрузчику.
+local function put(name, root, time)
+    local source, target = inside(root, name), inside(HOME, name)
+    if win.same(source, target) then return true end
+    if not win.makeFolders(target:match('^(.+)\\')) then return false end
+    if not time then return win.placeFile(source, target) end
+    local text = win.readFile(source)
+    return text ~= nil and win.writeFile(target, text, time)
 end
 
 -- Записка для GomezTools.lua. placing: файлы как раз меняются, trying: всё на месте, новая версия на пробе.
@@ -343,15 +377,15 @@ local function watchOver()
     if not ok then U.log('обновление: присмотр не запустился: ' .. tostring(why)) end
 end
 
--- names: файлы новой версии, read(name): их содержимое. Загрузчик ставим последним: пока его не
+-- names: файлы новой версии, root: папка, где они лежат. Загрузчик ставим последним: пока его не
 -- подменили, при сбое запустится старая версия.
-local function place(names, read, version, folder)
+local function place(names, root, version, folder)
     local fresh, old = {}, projectFiles(HOME)
     for _, name in ipairs(names) do fresh[name] = true end
     if not patient(leave, 'placing', version, folder) then return nil, 'Папка data закрыта для записи' end
     for _, name in ipairs(names) do
         if name ~= LOADER then
-            if not patient(put, name, read(name)) then return nil, ('Не записался %s: %s'):format(name, win.why()) end
+            if not patient(put, name, root) then return nil, ('Не записался %s: %s'):format(name, win.why()) end
             wait(0)
         end
     end
@@ -366,7 +400,7 @@ local function place(names, read, version, folder)
     if cfg.restart then watchOver() end
     -- Время изменения у него оставляем прежним. За ним следит ML-AutoReboot: заметит новое и выгрузит нас сам,
     -- посреди последнего шага. Так и пропал тулс при обновлении с 1.10 на 1.10.1.
-    if not patient(put, LOADER, read(LOADER), win.modified(inside(HOME, LOADER))) then
+    if not patient(put, LOADER, root, win.modified(inside(HOME, LOADER))) then
         return nil, 'Не записался GomezTools.lua: ' .. win.why()
     end
     return true
@@ -377,8 +411,7 @@ end
 local function undo(version, folder)
     local whole = true
     for _, name in ipairs(projectFiles(folder)) do
-        local text = win.readFile(inside(folder, name))
-        if not text or not patient(put, name, text, name == LOADER and win.modified(inside(HOME, LOADER)) or nil) then whole = false end
+        if not patient(put, name, folder, name == LOADER and win.modified(inside(HOME, LOADER)) or nil) then whole = false end
     end
     if whole then os.remove(NOTE) else patient(leave, 'placing', version, folder) end
     return whole
@@ -404,29 +437,31 @@ local function restart()
     thisScript():unload()
 end
 
--- version: что ставим. collect(): список имён, { имя -> содержимое } и, если версия оказалась другой, её номер. Или nil и причина.
-local function run(version, collect)
+-- version: что ставим. collect(): список имён, папка с файлами и, если версия оказалась другой, её номер. Или nil и причина.
+-- needed: копия, которую нельзя удалить, пока ставим.
+local function run(version, collect, needed)
     if updater.step or updater.waiting then return end
     updater.step, updater.failed, updater.target = 1, nil, version
     G.events.thread(nil, function()
         local ok, why = pcall(function()
-            local names, texts, actual = collect()
-            if not names then error(texts, 0) end
+            local names, root, actual = collect()
+            if not names then error(root, 0) end
             if actual then version, updater.target = actual, actual end
             U.log(('обновление: ставлю %s вместо %s, файлов %d'):format(version, G.version, #names))
             wait(300) -- шаги должно быть видно
             updater.step = 2
-            local folder, reason = backup()
+            local folder, reason = backup(needed)
             if not folder then error(reason, 0) end
             wait(300)
             updater.step = 3
-            local done, trouble = place(names, function(name) return texts[name] end, version, folder)
+            local done, trouble = place(names, root, version, folder)
             if not done then
                 error(trouble .. (undo(version, folder) and '. Старая версия на месте' or '. Старую верну при следующем запуске игры'), 0)
             end
             U.log('обновление: файлы на месте')
             wait(300)
         end)
+        win.removeTree(FRESH)
         if not ok then
             if tostring(why):find('not enough memory', 1, true) then why = 'Игре не хватило памяти. Ничего не сломалось: перезайди в игру и попробуй сразу после входа' end
             updater.step, updater.failed = nil, tostring(why)
@@ -458,20 +493,29 @@ function updater.install(again)
     if not entry then return end
     updater.from = entry.github and 'github' or 'folder'
     run(entry.version, function()
-        local data
+        local path = entry.path
         if entry.github then
-            data = download()
-            if not data then return nil, 'GitHub не отдал архив. Проверь интернет и попробуй ещё раз' end
+            path = download()
+            if not path then return nil, 'GitHub не отдал архив. Проверь интернет и попробуй ещё раз' end
         end
-        local pack, why = open(entry.path, data)
-        if not pack then return nil, 'Архив не подошёл: ' .. why end
-        if pack.version ~= entry.version then
+        win.removeTree(FRESH)
+        local pack, why = open(path)
+        local ok, names, reason = true, nil, nil
+        if not pack then
+            reason = 'Архив не подошёл: ' .. why
+        elseif pack.version ~= entry.version and not entry.github then
+            reason = 'Архив успели подменить, посмотри на него ещё раз'
+        elseif pack.version ~= entry.version and not newer(pack.version, G.version) then
             -- пока читали новости, на GitHub могла выйти версия ещё новее: она и нужна
-            if not entry.github then return nil, 'Архив успели подменить, посмотри на него ещё раз' end
-            if not newer(pack.version, G.version) then return nil, ('На GitHub сейчас версия %s, она не новее твоей'):format(pack.version) end
+            reason = ('На GitHub сейчас версия %s, она не новее твоей'):format(pack.version)
+        else
+            ok, names, reason = pcall(unpackAll, pack, FRESH)
         end
-        local names, texts = unpackAll(pack)
-        return names, texts, pack.version
+        if pack then pack.source.close() end
+        if entry.github then win.deleteFile(path) end
+        if not ok then error(names, 0) end
+        if not names then return nil, reason end
+        return names, FRESH, pack.version
     end)
 end
 
@@ -479,14 +523,16 @@ end
 function updater.back(info)
     updater.from = 'folder'
     run(info.version, function()
-        local names, texts = {}, {}
+        local names, whole = {}, false
         for _, name in ipairs(projectFiles(info.path)) do
-            local text = win.readFile(inside(info.path, name))
-            if text then names[#names + 1], texts[name] = name, text end
+            if win.kind(inside(info.path, name)) == 'file' then
+                names[#names + 1] = name
+                whole = whole or name == LOADER
+            end
         end
-        if not texts[LOADER] then return nil, 'В копии нет GomezTools.lua' end
-        return names, texts
-    end)
+        if not whole then return nil, 'В копии нет GomezTools.lua' end
+        return names, info.path
+    end, info.path)
 end
 
 ---------------------------------------------------------------------- после запуска
@@ -495,6 +541,7 @@ end
 -- проработала столько, значит, запустилась.
 local note = U.fs.read(NOTE)
 local started
+if win.kind(FRESH) then win.removeTree(FRESH) end -- прошлая установка оборвалась на середине
 if note then
     local function field(name) return note:match(name .. '=([^\r\n]+)') end
     local version, state = field 'version' or '?', field 'state'

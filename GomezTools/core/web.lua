@@ -24,7 +24,7 @@ local count = 0
 web.active = 0 -- сколько скачиваний MoonLoader ещё не закончил
 
 -- owner: чей запрос. done(body): текст ответа или nil, если ответа нет. Приходит ровно один раз и всегда позже,
--- на одном из следующих кадров. big: ответ большой, читаем его, только когда MoonLoader закончил совсем. most: больше
+-- на одном из следующих кадров. big: ответ большой, в память его не берём: done получит путь к файлу и сам его удалит. most: больше
 -- стольких байт не бывает, такой ответ обрываем и не читаем.
 function web.get(owner, url, done, seconds, big, most)
     if web.closed then return end
@@ -36,13 +36,22 @@ function web.get(owner, url, done, seconds, big, most)
     local ok, why = pcall(downloadUrlToFile, url, path, function(_, state, got)
         if most and state == LOADING and (tonumber(got) or 0) > most then huge = true end
         if not ready and (state == SAVED and not big or state == OVER) then
-            body = not huge and U.fs.read(path) or nil
+            if huge then body = nil
+            elseif big then
+                local file = io.open(path, 'rb')
+                body = file and file:seek('end') > 0 and path or nil
+                if file then file:close() end
+            else
+                -- не хватит памяти, и ошибка прямо здесь, внутри MoonLoader, выгрузила бы весь тулс
+                local fine, text = pcall(U.fs.read, path)
+                body = fine and text or nil
+            end
             if body == '' or body and most and #body > most then body = nil end
             ready = body ~= nil or state == OVER
         end
         if state == OVER and not over then
             over, web.active = true, web.active - 1
-            os.remove(path)
+            if late or not big or not body then os.remove(path) end
         end
         if late or huge or web.closed then return false end -- ответ больше не нужен: false обрывает скачивание
     end)
@@ -54,7 +63,7 @@ function web.get(owner, url, done, seconds, big, most)
         local till = os.clock() + (seconds or 15)
         repeat wait(0) until ready or os.clock() >= till
         late = not ready
-        os.remove(path)
+        if late or not big then os.remove(path) end
         G.events.soft(owner, 'ответ из интернета', done, body)
     end)
 end

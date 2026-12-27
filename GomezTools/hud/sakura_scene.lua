@@ -4,7 +4,7 @@
 -- цифры dials.lua. Места приборки в её единицах, 1800 x 780.
 local G = ...
 local ffi = require 'ffi'
-local draw = G.load('hud/cosmo_draw', { file = 'sakura.bin', flakes = 1700,
+local draw = G.load('hud/cosmo_draw', { file = 'sakura.bin', more = 'dials.bin', flakes = 1700,
     order = { 'frame', 'mask', 'back', 'mid', 'near', 'bank', 'ripple', 'fan', 'lamp', 'petals', 'boughs', 'powder', 'text', 'sedan' },
     round = { mid = 'across', near = 'across', bank = 'across', ripple = 'across', powder = 'all' } })
 local shot = G.load('hud/carshot', draw)

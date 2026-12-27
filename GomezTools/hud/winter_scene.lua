@@ -5,7 +5,7 @@
 local G = ...
 local U = G.util
 local ffi = require 'ffi'
-local draw = G.load('hud/cosmo_draw', { file = 'winter.bin', flakes = 3000,
+local draw = G.load('hud/cosmo_draw', { file = 'winter.bin', more = 'dials.bin', flakes = 3000,
     order = { 'dash', 'mask', 'far', 'mid', 'near', 'bank', 'fins', 'finlight', 'powder', 'rime', 'text', 'sedan', 'flakes' },
     round = { mid = 'across', near = 'across', bank = 'across', powder = 'all' } })
 local shot = G.load('hud/carshot', draw)

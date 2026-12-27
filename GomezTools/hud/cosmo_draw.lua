@@ -3,14 +3,13 @@
 -- Картинки, готовые шейдеры и цифры лежат в cosmo.bin, winter.bin и sakura.bin, исходники шейдеров рядом, в *_shaders.txt.
 -- Что и где рисовать, решают cosmo_scene.lua, winter_scene.lua и sakura_scene.lua, здесь только доставка на видеокарту: загрузить, собрать
 -- вершины, отдать, вернуть всё как было. kit говорит, с чем работать:
---   file имя файла, order картинки по порядку register(s0), s1 и дальше, round какие повторяются по кругу,
+--   file имя файла, more ещё один, общий для нескольких видов, order картинки по порядку register(s0), s1 и дальше, round какие повторяются по кругу,
 --   flakes сколько вещей в общем рое (их места считает шейдер FLY)
 local G, kit = ...
 local U = G.util
 local ffi = require 'ffi'
 
 local draw = { ready = false } -- ready: картинки и шейдеры уже у видеокарты
-local FILE = G.root .. '\\hud\\' .. kit.file
 
 local d3d = G.load('hud/d3d')
 local DEVICE, method, release, box, taken = d3d.DEVICE, d3d.method, d3d.release, d3d.box, d3d.taken
@@ -90,35 +89,44 @@ local function swarm(device)
     return true
 end
 
-local function plan(device)
-    local file = io.open(FILE, 'rb')
+local function open(name) -- { name, info что внутри, file }
+    local file = io.open(G.root .. '\\hud\\' .. name, 'rb')
     local head = file and file:read('*l')
     local info = head and U.json.decode(head)
-    if type(info) ~= 'table' or not info.parts or not info.code then
-        if file then file:close() end
+    if type(info) == 'table' and info.parts then return { name = name, info = info, file = file } end
+    if file then file:close() end
+end
+
+local function plan(device)
+    local own, more = open(kit.file), kit.more and open(kit.more)
+    local function close()
+        for _, bin in ipairs { own or {}, more or {} } do
+            if bin.file then bin.file:close() end
+            bin.file = nil
+        end
+    end
+    if not own or not own.info.code or kit.more and not more then
+        close()
         return nil, 'file'
     end
+    local info = own.info
     set = { device = device, textures = {}, shaders = {} }
-    left = { at = 1 }
-    function left.close()
-        if file then file:close() end
-        file = nil
-    end
+    left = { at = 1, close = close }
     local function later(step) left[#left + 1] = step end
 
-    local out = ffi.new('uint8_t[?]', math.max(info.most, info.code[2])) -- место под один распакованный кусок
-    local function unpacked(packed, size)
-        local text = file:read(packed)
+    local out = ffi.new('uint8_t[?]', math.max(info.most, more and more.info.most or 0, info.code[2])) -- место под один распакованный кусок
+    local function unpacked(bin, packed, size)
+        local text = bin.file:read(packed)
         if not text or #text < packed then return nil, 'file' end
         local ok, why, done = pcall(G.zip.inflate, ffi.cast('const uint8_t *', text), 0, #text, size, nil, out)
         if ok and done == size then return true end
-        U.log(('%s: кусок не распаковался, %s'):format(kit.file, tostring(ok and done or why)))
+        U.log(('%s: кусок не распаковался, %s'):format(bin.name, tostring(ok and done or why)))
         return nil, 'file'
     end
 
     local code
     later(function()
-        local ok, why = unpacked(info.code[1], info.code[2])
+        local ok, why = unpacked(own, info.code[1], info.code[2])
         if not ok then return nil, why end
         code = ffi.new('uint32_t[?]', info.code[2] / 4) -- код должен лежать ровно, по четыре байта
         ffi.copy(code, out, info.code[2])
@@ -142,20 +150,19 @@ local function plan(device)
     end)
     if kit.flakes then later(function() return swarm(device) end) end
 
-    local at = 0
-    later(function()
-        local given = 0
-        while at < #info.parts and given < PORTION do
+    local function pour(bin) -- картинки одного файла
+        local at, parts, given = bin.at or 0, bin.info.parts, 0
+        while at < #parts and given < PORTION do
             at = at + 1
-            local part = info.parts[at] -- { картинка, какая копия, с какого ряда, сколько рядов, байт в файле }
+            local part = parts[at] -- { картинка, какая копия, с какого ряда, сколько рядов, байт в файле }
             local name, copy, from, rows = part[1], part[2], part[3], part[4]
-            local about = info.tex[name]
+            local about = bin.info.tex[name]
             local object = set.textures[name] or blank(device, about)
             if not object then return nil, 'memory' end
             set.textures[name] = object
             local w, block = math.max(1, math.floor(about.w / 2 ^ copy)), BLOCK[about.f]
             local row = block and math.ceil(w / 4) * block or w * POINT[about.f] -- у сжатых ряд это квадраты 4x4
-            local ok, why = unpacked(part[5], rows * row)
+            local ok, why = unpacked(bin, part[5], rows * row)
             if not ok then return nil, why end
             if method(object, LOCK)(object, copy, locked, nil, 0) < 0 then return nil, 'memory' end
             local to = ffi.cast('uint8_t *', locked.bits) + from * locked.pitch
@@ -163,10 +170,12 @@ local function plan(device)
             method(object, UNLOCK)(object, copy)
             given = given + rows * row
         end
-        if at < #info.parts then return 'again' end
-        left.close()
-        return true
-    end)
+        bin.at = at
+        return at < #parts and 'again' or true
+    end
+    later(function() return pour(own) end)
+    if more then later(function() return pour(more) end) end
+    later(function() close() return true end)
     for name in pairs(info.shaders) do
         if not VERTEX[name] then later(function() return warm(device, name) end) end
     end

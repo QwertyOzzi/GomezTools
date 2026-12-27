@@ -1,4 +1,4 @@
-# 1.14.3
+# 1.14.4
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -81,6 +81,7 @@ GomezTools/hud/cosmo_draw.lua
 GomezTools/hud/cosmo_scene.lua
 GomezTools/hud/cosmo_shaders.txt
 GomezTools/hud/d3d.lua
+GomezTools/hud/dials.bin
 GomezTools/hud/dials.lua
 GomezTools/hud/frames.lua
 GomezTools/hud/handling.lua

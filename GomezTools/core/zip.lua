@@ -169,21 +169,31 @@ zip.inflate = inflate
 
 ------------------------------------------------------------------------- архив
 
+-- source: откуда читать, см. win.reader. Архив целиком в память не берём: игра 32-битная, и места одним куском может не быть.
+
 local function number(data, at, bytes) -- at считается с нуля
     local value = 0
     for i = bytes, 1, -1 do value = value * 256 + data:byte(at + i) end
     return value
 end
 
--- Список файлов { name, size, crc, ... } или nil и причина. data: архив целиком.
-function zip.list(data)
-    local tail
-    for at = #data - 22, math.max(0, #data - 65557), -1 do
+local function text(source, at, count)
+    local bytes = source.read(at, count)
+    return bytes and ffi.string(bytes, count)
+end
+
+-- Список файлов { name, size, crc, ... } или nil и причина.
+function zip.list(source)
+    local last = math.min(source.size, 65557)
+    local data, tail = text(source, source.size - last, last) or '', nil
+    for at = #data - 22, 0, -1 do
         if data:sub(at + 1, at + 4) == 'PK\5\6' then tail = at break end
     end
     if not tail then return nil, 'это не архив или он не докачался' end
-    local count, at = number(data, tail + 10, 2), number(data, tail + 16, 4)
-    local list = {}
+    local count, size = number(data, tail + 10, 2), number(data, tail + 12, 4)
+    data = text(source, number(data, tail + 16, 4), size)
+    if not data then return nil, 'архив повреждён' end
+    local list, at = {}, 0
     for _ = 1, count do
         if data:sub(at + 1, at + 4) ~= 'PK\1\2' or at + 46 > #data then return nil, 'архив повреждён' end
         local nameSize, extraSize, noteSize = number(data, at + 28, 2), number(data, at + 30, 2), number(data, at + 32, 2)
@@ -196,35 +206,41 @@ function zip.list(data)
     return list
 end
 
--- Сумма всего текста, большого тоже по частям.
-local function sum(text, rest)
-    local value, source = 0, ffi.cast('const char*', text)
-    for at = 0, #text - 1, REST do
-        value = zip.crc(source + at, math.min(REST, #text - at), value)
+-- Сумма всех байтов, большого файла тоже по частям.
+local function sum(bytes, size, rest)
+    local value = 0
+    for at = 0, size - 1, REST do
+        value = zip.crc(bytes + at, math.min(REST, size - at), value)
         if rest and at > 0 then rest() end
     end
     return value
 end
 
--- Содержимое файла из списка или nil и причина.
-function zip.read(data, item, rest)
+-- Содержимое файла из списка: байты и сколько их, или nil и причина.
+function zip.unpack(source, item, rest)
     if item.locked then return nil, 'архив под паролем' end
-    if data:sub(item.at + 1, item.at + 4) ~= 'PK\3\4' then return nil, 'архив повреждён' end
-    local from = item.at + 30 + number(data, item.at + 26, 2) + number(data, item.at + 28, 2)
-    if from + item.packed > #data then return nil, 'архив не докачался' end
-    local source = ffi.cast('const uint8_t*', data)
-    local text
+    local head = text(source, item.at, 30)
+    if not head or head:sub(1, 4) ~= 'PK\3\4' then return nil, 'архив повреждён' end
+    local data = source.read(item.at + 30 + number(head, 26, 2) + number(head, 28, 2), item.packed)
+    if not data then return nil, 'архив не докачался' end
+    local out, size
     if item.method == 0 then
-        text = data:sub(from + 1, from + item.packed)
+        out, size = data, item.packed
     elseif item.method == 8 then
-        local ok, out, size = pcall(inflate, source, from, item.packed, item.size, rest)
+        local ok
+        ok, out, size = pcall(inflate, data, 0, item.packed, item.size, rest)
         if not ok then return nil, tostring(out) end
-        text = ffi.string(out, size)
     else
         return nil, 'архив сжат незнакомым способом'
     end
-    if #text ~= item.size or sum(text, rest) ~= item.crc then return nil, 'файл ' .. item.name .. ' повреждён' end
-    return text
+    if size ~= item.size or sum(out, size, rest) ~= item.crc then return nil, 'файл ' .. item.name .. ' повреждён' end
+    return out, size
+end
+
+function zip.read(source, item, rest) -- то же строкой
+    local out, size = zip.unpack(source, item, rest)
+    if not out then return nil, size end
+    return ffi.string(out, size)
 end
 
 return zip
