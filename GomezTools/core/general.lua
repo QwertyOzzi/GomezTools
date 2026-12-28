@@ -99,6 +99,31 @@ local function drawState()
     if ui.action('Папка проекта', 'Файл data\\secrets.json с паролем OBS и токенами никому не отправляй', 'Открыть') then
         G.win.open(G.win.ansiToUtf8(G.root))
     end
+    ui.section('Сообщить о проблеме')
+    local report = G.report
+    if not report.text then
+        if ui.action('Отчёт для автора', 'Версия, что включено, ошибки и замеры. Ника, чата, денег и токенов в нём нет. Меню закроется на 4 секунды: померю игру без него', 'Собрать') then
+            report.collect()
+        end
+    else
+        local S = ui.S
+        local names = { { 'GitHub', nil }, { 'Телеграм', nil }, { 'Посмотреть', 'ghost' } }
+        local room = -8 * S
+        for _, item in ipairs(names) do room = room + ui.measure(item[1]) + 32 * S end
+        ui.row(('Отчёт от %s готов'):format(os.date('%H:%M', report.at)), 'Он уже скопирован. Открой, где удобнее, вставь через Ctrl+V и допиши своими словами, что случилось', room, 28 * S, function(rx, ry)
+            for i = #names, 1, -1 do
+                local bw = ui.measure(names[i][1]) + 24 * S
+                if ui.buttonAt('##report' .. i, rx, ry, bw, names[i][1], names[i][2]) then
+                    if i == 3 then report.open() else
+                        report.copy()
+                        G.win.open(i == 1 and G.updater.site .. '/issues/new?template=bug.yml' or 'https://t.me/attackpharse')
+                    end
+                end
+                rx = rx + bw + 8 * S
+            end
+        end)
+        if ui.action('Собрать ещё раз', nil, 'Собрать') then report.collect() end
+    end
     if #G.events.errors > 0 then
         ui.section('Последние ошибки')
         for i, item in ipairs(G.events.errors) do
@@ -230,7 +255,7 @@ local function drawUpdate()
         if #found.news > 8 then lines[9] = ('и ещё %d'):format(#found.news - 8) end
         local state = found.whole and 'цел, лишнего внутри нет' or 'проверяю, всё ли в нём цело…'
         local title, hint = 'В Загрузках лежит GomezTools ' .. found.version, ('У тебя стоит %s. %s, %s'):format(G.version, tostring(found.when), state)
-        if found.github then title, hint = ('На GitHub вышла GomezTools %s'):format(found.version), ('У тебя стоит %s. Скачаю, проверю и поставлю сам'):format(G.version) end
+        if found.github then title, hint = ('На GitHub вышла %s %s'):format(found.branch == 'beta' and 'бета-версия' or 'GomezTools', found.version), ('У тебя стоит %s. Скачаю, проверю и поставлю сам'):format(G.version) end
         if updateCard(title, hint, lines, found.whole and (found.github and 'Скачать и обновить' or 'Обновить') or nil) then
             updater.install()
         end
@@ -265,6 +290,7 @@ local function drawUpdate()
         end)
     end, nil, net.trouble and 'warn' or nil)
     ui.bool('Следить за GitHub', 'Раз в несколько часов посмотрит, не вышла ли новая версия. Сам без спроса ничего не ставит', updater.cfg, 'github')
+    if ui.bool('Бета-версии', 'Получать новое раньше остальных. В них бывают ошибки, прошлую версию всегда можно вернуть ниже', updater.cfg, 'beta') then updater.ask() end
     ui.bool('Следить за Загрузками', 'Скажет, когда архив с новой версией появится там', updater.cfg, 'watch')
 
     ui.section('Прошлые версии')

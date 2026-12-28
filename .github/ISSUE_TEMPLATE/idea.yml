@@ -1,0 +1,16 @@
+name: Идея
+description: Чего не хватает или что сделать удобнее
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Что хочется
+      description: Лучше всего рассказать, в какой момент игры этого не хватило
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Пример
+      description: Картинка, видео или другой скрипт, где это сделано хорошо

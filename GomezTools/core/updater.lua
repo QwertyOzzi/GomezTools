@@ -7,7 +7,7 @@ local G = ...
 local U, win, zip = G.util, G.win, G.zip
 local ffi = require 'ffi'
 
-local cfg = G.store.section('update', { watch = true, github = true, restart = true, told = '', version = '', since = 0, asked = 0 })
+local cfg = G.store.section('update', { watch = true, github = true, restart = true, told = '', version = '', since = 0, asked = 0, beta = false })
 
 -- found: версия новее, чем стоит { version, news, when } и path архива либо github, если её надо скачать.
 -- same: в «Загрузках» та же версия. net: как дела с GitHub { state = 'asking' или 'loading', trouble, last, at }.
@@ -27,8 +27,10 @@ local EVERY = 20 -- сек, как часто смотреть в «Загруз
 -- NEWS.md, а сам проект берём обычным архивом ветки.
 local REPO = 'QwertyOzzi/GomezTools'
 updater.site = 'https://github.com/' .. REPO
-local NEWS_URL = 'https://raw.githubusercontent.com/' .. REPO .. '/main/GomezTools/NEWS.md'
-local ZIP_URL = 'https://codeload.github.com/' .. REPO .. '/zip/refs/heads/main'
+-- Бета-версии лежат в ветке beta, оттуда их берут те, кто сам включил «Бета-версии». Номера общие: проверенная бета
+-- попадает в main под тем же номером.
+local NEWS_URL = 'https://raw.githubusercontent.com/' .. REPO .. '/%s/GomezTools/NEWS.md?t=%d' -- ?t=: иначе Windows отдаст прошлый ответ
+local ZIP_URL = 'https://codeload.github.com/' .. REPO .. '/zip/refs/heads/%s?t=%d'
 local ASK, ASK_OPEN = 6 * 3600, 600 -- сек между вопросами: сам по себе и когда открыта страница
 local MOST = 134217728 -- больше столько распакованного не берём. До 1.13 включительно было 32 МБ, см. PROJECT_MAP.md
 local TYPES = { lua = true, js = true, md = true, txt = true, ps1 = true, c = true, bin = true }
@@ -235,30 +237,44 @@ end
 -------------------------------------------------------------------------- GitHub
 
 -- Спросить, какая версия на GitHub. Наружу уходит обычный запрос страницы, о тебе в нём ничего нет.
+-- Включены бета-версии: спрашиваем обе ветки и берём ту, где новее. При равных номерах это main.
 function updater.ask()
     local net = updater.net
     if net.state or updater.step then return end
     net.state, net.trouble = 'asking', nil
     cfg.asked = os.time()
     G.store.save()
-    G.web.get(nil, ('%s?t=%d'):format(NEWS_URL, os.time()), function(body) -- ?t=: иначе Windows отдаст прошлый ответ
+    local branches, best, answered = cfg.beta and { 'main', 'beta' } or { 'main' }, nil, false
+    local function finish()
         net.state, net.at = nil, os.time()
-        local version = body and body:gsub('^\239\187\191', ''):match('^#%s*(%d+%.[%d%.]*%d)%s*[\r\n]')
-        if not version then
-            net.trouble = body and 'На GitHub пока нет версий' or 'GitHub не ответил, проверь интернет'
+        if not best then
+            net.trouble = answered and 'На GitHub пока нет версий' or 'GitHub не ответил, проверь интернет'
             return
         end
-        net.last = version
-        updater.remote = newer(version, G.version) and { version = version, news = newsAfter(body, G.version), github = true, whole = true } or nil
+        net.last = best.version
+        updater.remote = newer(best.version, G.version) and best or nil
         updater.look()
-    end, 20)
+    end
+    local function one(i)
+        local branch = branches[i]
+        if not branch then return finish() end
+        G.web.get(nil, NEWS_URL:format(branch, os.time()), function(body)
+            local version = body and body:gsub('^\239\187\191', ''):match('^#%s*(%d+%.[%d%.]*%d)%s*[\r\n]')
+            answered = answered or body ~= nil
+            if version and (not best or newer(version, best.version)) then
+                best = { version = version, news = newsAfter(body, G.version), github = true, whole = true, branch = branch }
+            end
+            one(i + 1)
+        end, 20)
+    end
+    one(1)
 end
 
 -- Скачать архив ветки. Зовём из потока установки: ждёт, пока докачается. Ответ: где он лежит, удалить его надо самим.
-local function download()
+local function download(branch)
     local net, body, over = updater.net, nil, false
     net.state = 'loading'
-    G.web.get(nil, ('%s?t=%d'):format(ZIP_URL, os.time()), function(path) body, over = path and win.ansiToUtf8(path), true end, 180, true)
+    G.web.get(nil, ZIP_URL:format(branch or 'main', os.time()), function(path) body, over = path and win.ansiToUtf8(path), true end, 180, true)
     while not over do wait(50) end
     net.state = nil
     return body
@@ -495,7 +511,7 @@ function updater.install(again)
     run(entry.version, function()
         local path = entry.path
         if entry.github then
-            path = download()
+            path = download(entry.branch)
             if not path then return nil, 'GitHub не отдал архив. Проверь интернет и попробуй ещё раз' end
         end
         win.removeTree(FRESH)

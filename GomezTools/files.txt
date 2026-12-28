@@ -1,4 +1,4 @@
-# 1.14.10
+# 1.15
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -30,6 +30,7 @@ GomezTools/core/overlay.lua
 GomezTools/core/plates.lua
 GomezTools/core/playtime.lua
 GomezTools/core/post.lua
+GomezTools/core/report.lua
 GomezTools/core/restart.lua
 GomezTools/core/snow.lua
 GomezTools/core/store.lua

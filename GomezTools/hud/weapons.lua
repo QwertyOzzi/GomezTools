@@ -120,6 +120,7 @@ local function look(source, rest)
     end
     if not page or not next(files) then return 'в frontend.zip нет страницы игры' end
     local sign = page.crc .. '/' .. page.size
+    weapons.sign = sign -- по нему в отчёте видно, какой у человека интерфейс
     local before = saved()
     if sign == PAGE then return weapons.icons and weapons.set(nil) or nil end -- имена из cef\hud.js как раз от него
     if before and before.page == sign then return end -- его уже читали, таблица взята из SAVED

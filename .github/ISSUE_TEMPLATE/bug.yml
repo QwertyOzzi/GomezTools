@@ -1,0 +1,35 @@
+name: Баг
+description: Что-то сломалось, тормозит или работает не так
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Сначала собери отчёт в игре: `/gomez`, вкладка «Общее», страница «О проекте», кнопка «Собрать». Он сам скопируется, останется вставить его ниже.
+        Эту страницу видят все. Папку `data` и файл `secrets.json` сюда не прикладывай.
+  - type: textarea
+    id: what
+    attributes:
+      label: Что случилось
+      description: Что ты делал, что должно было быть и что вышло
+      placeholder: Сел в машину, а спидометр не появился
+    validations:
+      required: true
+  - type: textarea
+    id: how
+    attributes:
+      label: Как повторить
+      description: Если бывает не всегда, напиши примерно, как часто
+  - type: textarea
+    id: report
+    attributes:
+      label: Отчёт из игры
+      description: Ctrl+V. Тулс не запускается? Вставь строки про GomezTools из `moonloader\moonloader.log`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Скриншот или видео
+      description: Перетащи сюда. Чужие ники и чат лучше закрасить
