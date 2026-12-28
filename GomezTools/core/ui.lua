@@ -9,7 +9,7 @@ local raw = require 'mimgui'
 local ui = { S = 1, font = {}, ready = false, wantText = false }
 local disabled = 0 -- больше нуля: элементы приглушены и не нажимаются
 local Vec2, Vec4 = raw.ImVec2, raw.ImVec4
-local floor, max, min = math.floor, math.max, math.min
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 local c = theme.u32
 ui.c = c
 
@@ -87,22 +87,42 @@ local FACES = {
     semi   = { 'seguisb.ttf', 'segoeuib.ttf', 'tahomabd.ttf', 'arialbd.ttf', 'trebucbd.ttf' },
     mono   = { 'consola.ttf', 'cour.ttf', 'segoeui.ttf', 'arial.ttf', 'trebucbd.ttf' },
 }
--- размер в пикселях, как в меню HUD
-local FONTS = {
-    { id = 'normal', face = 'normal', px = 14 },
-    { id = 'small',  face = 'normal', px = 12 },
-    { id = 'semi',   face = 'semi',   px = 14 },
-    { id = 'caption', face = 'semi',  px = 12 },
-    { id = 'big',    face = 'semi',   px = 24 },
-    { id = 'mono',   face = 'mono',   px = 14 },
+-- Два набора: у меню свой размер, у того, что висит поверх игры (остров OBS, баннер, уведомления), свой. ui.S и ui.font
+-- всегда от того, что рисуется сейчас, переключает их ui.use. px: размер в пикселях при 100%.
+-- dense: насколько плотнее сделать мелкие буквы, светлые на тёмном без этого кажутся тоньше, чем есть.
+local SETS = {
+    menu = { S = 0, font = {}, fonts = {
+        { id = 'normal',  face = 'normal', px = 15, dense = 1.15 },
+        { id = 'small',   face = 'normal', px = 13, dense = 1.25 },
+        { id = 'semi',    face = 'semi',   px = 15, dense = 1.1 },
+        { id = 'caption', face = 'semi',   px = 13, dense = 1.1 },
+        { id = 'big',     face = 'semi',   px = 24 },
+        { id = 'mono',    face = 'mono',   px = 14, dense = 1.15 },
+    } },
+    over = { S = 0, font = {}, fonts = {
+        { id = 'normal', face = 'normal', px = 14 },
+        { id = 'small',  face = 'normal', px = 12 },
+        { id = 'semi',   face = 'semi',   px = 14 },
+        { id = 'caption', face = 'semi',  px = 12 },
+        { id = 'big',    face = 'semi',   px = 24 },
+    } },
 }
+-- Шрифта нет в наборе: лучше обычный, чем упавшее окно.
+for _, set in pairs(SETS) do setmetatable(set.font, { __index = function(font) return rawget(font, 'normal') end }) end
+function ui.use(name) ui.S, ui.font = SETS[name].S, SETS[name].font end
+
+-- Примерка: пока тащат ползунок размера, рядом рисуется кусочек меню в новом размере. Шрифты такого размера ещё не
+-- собраны, поэтому уменьшаем крупные (large), их всего два и в них только буквы из примерки, см. menu.sample.
+local LARGE = { { id = 'normal', face = 'normal', px = 15, dense = 1.1 }, { id = 'small', face = 'normal', px = 13, dense = 1.15 } }
+local large, sampleRanges = {}, nil
 local ranges -- таблица символов должна жить, пока жив атлас
 
--- ImGui меряет шрифт по высоте строки, а CSS по кеглю. Переводим одно в другое по самому файлу.
-local ratios = {}
-local function ratio(path)
-    if ratios[path] then return ratios[path] end
-    local result = 1.33
+-- Что говорит о себе файл шрифта. line: высота строки к кеглю, ImGui меряет шрифт по ней, а CSS по кеглю.
+-- low: высота строчной буквы к кеглю.
+local known = {}
+local function metrics(path)
+    if known[path] then return known[path] end
+    local result = { line = 1.33, low = 0.5 }
     local file = io.open(path, 'rb')
     if file then
         local function number(at, signed)
@@ -119,11 +139,14 @@ local function ratio(path)
         end
         if place.head and place.hhea then
             local em, up, down = number(place.head + 18), number(place.hhea + 4, true), number(place.hhea + 6, true)
-            if em > 0 and up - down > em * 0.7 and up - down < em * 2 then result = (up - down) / em end
+            if em > 0 and up - down > em * 0.7 and up - down < em * 2 then result.line = (up - down) / em end
+            local os2 = place['OS/2']
+            local low = os2 and number(os2) >= 2 and number(os2 + 86, true) or 0 -- в старых файлах этого поля нет
+            if em > 0 and low > em * 0.3 and low < em * 0.8 then result.low = low / em end
         end
         file:close()
     end
-    ratios[path] = result
+    known[path] = result
     return result
 end
 
@@ -133,34 +156,95 @@ local function pickFace(list)
     end
 end
 
-local function wantedScale()
+-- Высота строки в целых пикселях. Берём ту из соседних, при которой строчная буква ложится на пиксели ровно: иначе её верх
+-- размазан на два ряда, и мелкий текст выглядит мутным.
+local function wholeSize(path, px)
+    local face = metrics(path)
+    local want = px * face.line
+    local best, worst = floor(want + 0.5), 9
+    for size = floor(want), floor(want) + 2 do
+        local high = size / face.line * face.low
+        local off = abs(high - floor(high + 0.5)) * 2 + abs(size - want) * 0.6
+        if off < worst then best, worst = size, off end
+    end
+    return best
+end
+
+local MOST = { menu = 200, over = 160 }
+local function wantedScale(percent, most)
     local _, height = getScreenResolution()
-    local scale = U.clamp((height or 1080) / 1080, 0.8, 2.5) * U.clamp(theme.config.scale, 70, 160) / 100
+    local scale = U.clamp((height or 1080) / 1080, 0.8, 2.5) * U.clamp(percent, 70, most) / 100
     return floor(scale * 20 + 0.5) / 20
+end
+
+-- Сменился размер экрана или настройка: true, если шрифты надо собрать заново.
+local function rescale()
+    local config, changed = theme.config, false
+    for name, set in pairs(SETS) do
+        local scale = wantedScale(name == 'menu' and config.menu or config.scale, MOST[name])
+        if scale ~= set.S then set.S, changed = scale, true end
+    end
+    return changed
+end
+
+local function sizeOf(name, item, path, S)
+    return name == 'menu' and wholeSize(path, item.px * S) or floor(item.px * S * metrics(path).line + 0.5)
+end
+
+-- Включить набор name таким, каким он станет при percent. Как и ui.use, действует до следующего ui.use.
+function ui.tryOn(name, percent)
+    local S, font = wantedScale(percent, MOST[name]), {}
+    for _, item in ipairs(SETS[name].fonts) do
+        local mine = SETS.menu.font[item.id] or SETS.menu.font.normal
+        local path = pickFace(FACES[item.face])
+        local size = path and sizeOf(name, item, path, S) or mine.size * S / SETS.menu.S
+        local big = large[item.id]
+        font[item.id] = { ptr = big and size > mine.size * 1.08 and big or mine.ptr, size = size }
+    end
+    ui.S, ui.font = S, font
 end
 
 local function buildFonts()
     local fonts = raw.GetIO().Fonts
     if not ranges then
+        -- латиница с добавкой, кириллица с украинскими и белорусскими буквами, знаки: этого хватает и чату игры, и журналам
         local builder = raw.ImFontGlyphRangesBuilder()
-        builder:AddRanges(fonts:GetGlyphRangesCyrillic())
-        builder:AddText('‚„…†‡€‰‹‘’“”•–—™›№×·°')
+        local function span(from, to) for code = from, to do builder:AddChar(code) end end
+        span(0x20, 0x7E) span(0xA0, 0xFF) span(0x400, 0x45F) span(0x490, 0x491)
+        builder:AddText('‚„…†‡€‰‹‘’“”•–—™›№×')
         ranges = raw.ImVector_ImWchar()
         builder:BuildRanges(ranges)
+        local few = raw.ImFontGlyphRangesBuilder()
+        few:AddText('0123456789 %.,?' .. G.menu.sample())
+        sampleRanges = raw.ImVector_ImWchar()
+        few:BuildRanges(sampleRanges)
     end
     fonts:Clear()
-    for _, item in ipairs(FONTS) do
-        local path = pickFace(FACES[item.face])
-        local size = floor(item.px * ui.S * ratio(path or '') + 0.5)
-        local font = path and fonts:AddFontFromFileTTF(path, size, nil, ranges[0].Data)
-        if font == nil then font, size = fonts:AddFontDefault(), 13 end
-        ui.font[item.id] = { ptr = font, size = size } -- font.FontSize до сборки атласа ещё 0
+    for name, set in pairs(SETS) do
+        for _, item in ipairs(set.fonts) do
+            local path = pickFace(FACES[item.face])
+            local size = path and sizeOf(name, item, path, set.S)
+            local config = raw.ImFontConfig()
+            config.RasterizerMultiply = item.dense or 1
+            local font = path and fonts:AddFontFromFileTTF(path, size, config, ranges[0].Data)
+            if font == nil then font, size = fonts:AddFontDefault(), 13 end
+            set.font[item.id] = { ptr = font, size = size } -- font.FontSize до сборки атласа ещё 0
+        end
     end
-    raw.GetIO().FontDefault = ui.font.normal.ptr
+    large = {}
+    local most = wantedScale(MOST.menu, MOST.menu)
+    for _, item in ipairs(most > SETS.menu.S * 1.08 and LARGE or {}) do
+        local path = pickFace(FACES[item.face])
+        local config = raw.ImFontConfig()
+        config.RasterizerMultiply = item.dense
+        local font = path and fonts:AddFontFromFileTTF(path, wholeSize(path, item.px * most), config, sampleRanges[0].Data)
+        if font ~= nil then large[item.id] = font end
+    end
+    raw.GetIO().FontDefault = SETS.menu.font.normal.ptr
 end
 
 local function applyStyle()
-    local S, style = ui.S, raw.GetStyle()
+    local S, style = SETS.menu.S, raw.GetStyle() -- стандартные элементы бывают только в меню
     local function v(color, alpha) return Vec4(theme.vec(color, alpha)) end
     style.WindowPadding, style.FramePadding = Vec2(0, 0), Vec2(floor(10 * S), floor(4 * S))
     style.ItemSpacing, style.ItemInnerSpacing = Vec2(floor(8 * S), floor(8 * S)), Vec2(floor(6 * S), floor(6 * S))
@@ -182,18 +266,18 @@ end
 
 raw.OnInitialize(function()
     raw.GetIO().IniFilename = nil -- места окон храним в своих настройках
-    ui.S = wantedScale()
+    rescale()
     buildFonts()
+    ui.use('over')
     ui.ready = true
     theme.changed = true
 end)
 
 -- Вызывается перед кадром: сменился масштаб или цвет.
 local function before()
-    local scale = wantedScale()
-    if scale ~= ui.S and not raw.IsAnyItemActive() then
-        ui.S = scale
+    if not raw.IsAnyItemActive() and rescale() then
         buildFonts()
+        ui.use('over')
         raw.InvalidateFontsTexture() -- новую текстуру mimgui соберёт сама
         theme.changed = true
     end
@@ -235,15 +319,28 @@ function ui.measureAt(text, font, k)
     return size.x, size.y
 end
 
+-- Края кладём ровно на пиксели, между ними они размазаны на два. Совсем узкое (столбики графиков) не трогаем: сбилась бы ширина.
+local function snap(at, size)
+    if size < 6 then return at, at + size end
+    return floor(at + 0.5), floor(at + size + 0.5)
+end
+
 function ui.box(x, y, w, h, color, alpha, radius)
-    ui.list():AddRectFilled(Vec2(x, y), Vec2(x + w, y + h), c(color, alpha), (radius or 4) * ui.S, 15)
+    local x2, y2
+    x, x2 = snap(x, w)
+    y, y2 = snap(y, h)
+    ui.list():AddRectFilled(Vec2(x, y), Vec2(x2, y2), c(color, alpha), (radius or 4) * ui.S, 15)
 end
 
 function ui.frame(x, y, w, h, color, alpha, radius, thickness)
-    ui.list():AddRect(Vec2(x + 0.5, y + 0.5), Vec2(x + w - 0.5, y + h - 0.5), c(color, alpha), (radius or 4) * ui.S, 15, thickness or 1)
+    local x2, y2
+    x, x2 = snap(x, w)
+    y, y2 = snap(y, h)
+    ui.list():AddRect(Vec2(x + 0.5, y + 0.5), Vec2(x2 - 0.5, y2 - 0.5), c(color, alpha), (radius or 4) * ui.S, 15, thickness or 1)
 end
 
 function ui.line(x1, y1, x2, y2, color, alpha, thickness)
+    if y1 == y2 then y1 = floor(y1 + 0.5) y2 = y1 elseif x1 == x2 then x1 = floor(x1 + 0.5) x2 = x1 end
     ui.list():AddLine(Vec2(x1, y1), Vec2(x2, y2), c(color, alpha), thickness or 1)
 end
 
@@ -380,6 +477,7 @@ function ui.sliderAt(id, x, y, w, value, low, high, step)
     local S = ui.S
     local h, knob = 20 * S, 12 * S
     local _, hovered, active = ui.zone(id, x, y, w, h)
+    if active then ui.held = { id = id, y = y, h = h, frame = raw.GetFrameCount() } end -- какой ползунок сейчас тащат и где он
     if active and high > low then
         local part = U.clamp((raw.GetIO().MousePos.x - x - knob / 2) / (w - knob), 0, 1)
         step = step or 1
@@ -927,6 +1025,7 @@ local function roll(key)
     if math.abs(left - step) < 0.5 then one.to = nil end
 end
 
+local scaled = {} -- область -> размер, при котором её рисовали
 -- Область с прокруткой на всю высоту, кроме нижних bottom пикселей.
 ui.PAD = 16
 ui.shift = 0 -- новая страница подъезжает сбоку, см. menu.lua
@@ -940,7 +1039,11 @@ function ui.scroll(id, bottom, fn, height)
     im.PushStyleVarVec2(raw.StyleVar.WindowPadding, Vec2(ui.PAD * S, 0))
     im.BeginChild(id, Vec2(before or 0, height or -(bottom or 0) * S), false, flags)
     im.PopStyleVar(1)
-    if ui.lively() then roll(key) end
+    if scaled[key] and scaled[key] ~= S then -- меню стало другого размера: на экране остаётся то же место страницы
+        raw.SetScrollY(raw.GetScrollY() * S / scaled[key])
+        rolls[key] = nil
+    elseif ui.lively() then roll(key) end
+    scaled[key] = S
     ui.width = raw.GetWindowWidth() - 2 * ui.PAD * S -- полоса прокрутки живёт в правом поле
     if shift ~= 0 then
         raw.SetCursorPosX(raw.GetCursorPosX() + shift)

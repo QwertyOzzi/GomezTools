@@ -17,7 +17,7 @@ local function label(text, more, color)
     local x, y, w = ui.place()
     ui.text(x, y, text, 'text2', 'small')
     if more then ui.text(x + w - ui.measure(more, 'small'), y, more, color or 'text2', 'small') end
-    ui.finish(x, y, w, 19 * S)
+    ui.finish(x, y, w, 21 * S)
 end
 
 -- Поле или список во всю ширину колонки. button: { надпись, ширина } справа от него.

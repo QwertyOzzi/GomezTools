@@ -286,7 +286,12 @@ return {
         if not native.load() then error('не хватило памяти для машинного кода') end
         M.apply()
         while not native.chatModule() do wait(500) end
-        local ok, reason = native.hold('nicks')
+        local ok, reason
+        for try = 1, 8 do -- прежний скрипт мог ещё не вернуть чат на место
+            ok, reason = native.hold('nicks')
+            if ok then break end
+            if try < 8 then wait(500) end
+        end
         M.problem = not ok and reason or nil
         if not ok then U.log('nicks: ' .. reason) end
     end,

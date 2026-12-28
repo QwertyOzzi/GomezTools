@@ -12,17 +12,17 @@
 
 script_name('GomezTools')
 script_author('Zagomez')
-script_version('1.15')
+script_version('1.16')
 script_description('HUD, журнал денег, плашки ников, анти-АФК, OBS, гос. волна, «Тебя зовут» и жалобы на форум в одном скрипте')
 
 -- Папка проекта и порядок загрузки. Общие части идут первыми, блоки после них.
 local FOLDER = 'GomezTools'
 local CORE   = { 'win', 'util', 'store', 'theme', 'events', 'net', 'web', 'zip', 'native', 'plates', 'chat', 'lines', 'account', 'playtime',
-                 'hotkeys', 'ui', 'logo', 'blur', 'overlay', 'toast', 'snow', 'menu', 'command', 'hello', 'updater', 'guard', 'report', 'general', 'legacy' }
+                 'hotkeys', 'ui', 'logo', 'blur', 'overlay', 'toast', 'snow', 'menu', 'command', 'hello', 'advert', 'updater', 'guard', 'report', 'general', 'legacy' }
 local BLOCKS = { 'hud', 'money', 'nicks', 'afk', 'obs', 'gov', 'call', 'forum' }
 
 local G = {
-    version = '1.15',
+    version = '1.16',
     root    = getWorkingDirectory() .. '\\' .. FOLDER,
     blocks  = {},   -- загруженные блоки по порядку
     byId    = {},   -- они же по имени

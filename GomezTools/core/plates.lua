@@ -14,6 +14,7 @@ local STAMP = 0x8B949E       -- время слева от плашки
 local FAINT = 0x555D66       -- оно же у второй и следующих строк блока: видно, что сообщение одно
 local PIECES, RECORDS, CARDS, LINES = 16, 256, 8, 8
 local LINE, NICK, DOT, RING, BOT = 1, 2, 4, 8, 16 -- особые части: перед этой черта, это ник со своей плашкой, перед этой точка, вместо этой бот
+local PILL, BUTTON, FLAT = 32, 64, 128           -- у рекламы: слово на цветной подложке, кнопка, буквы без тени
 local AFTER = 8              -- отступ после бота
 
 local DIM = 0xA9C3CF         -- имя блока
@@ -236,7 +237,7 @@ local function describe(text, kind, list, offset, card, line)
     if record.card > 0 then forget(record.card) end -- без одной строки блок уже не соберётся
     record.size = 0 -- пока пишем, строка не узнаётся
     record.kind, record.count, record.hits, record.shown = KINDS[kind].id, #list, 0, 0
-    record.card, record.line = card or 0, line or 0
+    record.card, record.line, record.hot, record.drawn = card or 0, line or 0, 0, 0
     record.tick = math.max(win.ticks(), 1)
     for n, part in ipairs(list) do
         local piece = record.piece[n - 1]
@@ -250,17 +251,20 @@ end
 local checked, waiting = false, nil
 
 -- Плашки рисует машинный код внутри чата, и если он с ним не поладит, упадёт вся игра. Поэтому
--- первые секунды с новой версией чата или проекта это проба: она отмечена в настройках на диске,
--- и если игра оборвётся, при следующем запуске плашки выключатся сами.
+-- первые секунды с новой версией чата или проекта это проба: она отмечена в настройках на диске.
+-- Отметка осталась, значит, игра на пробе оборвалась. Но так же выглядит и быстрый выход: игра часто
+-- закрывается сразу, не дав скриптам договорить. Поэтому выключаем плашки со второго обрыва подряд.
 local TRIAL = 15 -- сек
-local trialFrom
+local ENOUGH = 6 -- сек с первой нарисованной плашки: не упала сразу, не упадёт и потом
+local STRIKES = 2
+local trialFrom, drawnFrom
 
 local function tried() return config.platesOk == G.version .. ' ' .. native.chatVersion() end
 
 -- lines: чат правим только затем, чтобы слышать строки, плашек в нём нет
 local function beginTrial(lines)
-    if trialFrom or not lines and tried() then return end
-    trialFrom = os.clock()
+    if trialFrom or not lines and tried() or G.events.left() then return end
+    trialFrom, drawnFrom = os.clock(), nil
     config.platesTrial = true
     G.store.save()
     G.store.flush()
@@ -286,6 +290,7 @@ local function compose(sign)
     return row
 end
 
+local pushed -- разметка последней отправленной строки, в двух кодировках
 local function push(row, kind, card, line)
     if not card and kept[index[native.hash(row.raw) .. ' ' .. #row.raw]] then
         row.skip ' #0' -- точно такая же строка стоит в блоке при входе: его разметку не трогаем
@@ -293,9 +298,11 @@ local function push(row, kind, card, line)
     local raw = row.raw
     local short = U.cp(raw)
     local a = describe(raw, kind, row.list, function(at) return at end, card, line)
-    local b = describe(short, kind, row.list, function(at) return #U.cp(raw:sub(1, at)) end, card, line)
+    -- без кириллицы обе записи одинаковые, и вторая разметка стёрла бы первую вместе с её блоком
+    local b = short == raw and a or describe(short, kind, row.list, function(at) return #U.cp(raw:sub(1, at)) end, card, line)
     if not checked then waiting = waiting or { a, b, calls = native.plates.calls, at = os.clock() } end
     beginTrial()
+    pushed = { a, b }
     sampAddChatMessage(short, (line or 0) > 0 and FAINT or STAMP)
 end
 
@@ -384,12 +391,106 @@ function plates.card(rows, kind)
     return true
 end
 
+------------------------------------------------------------------------ реклама
+
+-- Реклама Аризоны вместо окна (core\advert.lua). У неё свой вид, чтобы не путать её с сообщениями GomezTools.
+-- ad: { title, time, items = { ... }, button, color }, всё это берётся из самого окна. style: 'window', 'ticket'
+-- или 'strip'. Вернёт список разметок: по ним видно, где плашка сейчас стоит и что на неё навели мышь.
+local WINDOW, TICKET, STRIP = 1, 2, 3
+local STYLE = { window = WINDOW, ticket = TICKET, strip = STRIP }
+local RED = 0xE3123F
+
+-- Цвета окна идут от главного цвета рекламы: у зимней она ледяная, у другой обновы будет своя.
+local function skinOf(look, color)
+    if look == TICKET then return { 0xFFD873, 0xFBB540, 0xF0862B, 0x7A4206 } end
+    local r, g, b = theme.parts(color or 0xA9F0FF)
+    local high, low = math.max(r, g, b, 1), math.min(r, g, b)
+    if (high - low) / high < 0.4 then return { 0x1D5FA8, 0x123A73, 0x0B1230, 0x8FDFFF }, theme.mix(color or 0xA9F0FF, 'white', 0.1) end
+    local function shade(part) return floor(r * part / high) * 65536 + floor(g * part / high) * 256 + floor(b * part / high) end
+    return { shade(165), shade(92), theme.mix(0x0B1024, shade(60), 0.35), shade(255) }, theme.mix(shade(255), 'white', 0.62)
+end
+
+function plates.advert(ad, style)
+    if not plates.ready() then return end
+    repaint()
+    local look = STYLE[style] or WINDOW
+    local skin, bright = skinOf(look, ad.color)
+    local rows, records = {}, {}
+    local function part(text, color, before, flags, under) return { text = text, color = color, before = before or 0, flags = (flags or 0) + (under or 0) * 256 } end
+    if look == STRIP then
+        rows[1] = { part('РЕКЛАМА', 0xFFFFFF, 0, PILL + FLAT, RED), part(ad.title, bright, 20) }
+        if ad.time then table.insert(rows[1], part(ad.time, 0xC9DBEA, 10)) end
+        table.insert(rows[1], part(ad.short or 'Открыть', 0x11151F, 24, BUTTON + FLAT, 0xFFFFFF))
+    else
+        local flat = look == TICKET and FLAT or 0
+        local ink, soft, dot = bright, 0xC9DBEA, theme.mix(skin[2], 'white', 0.35)
+        if look == TICKET then ink, soft, dot = 0x2A1602, 0x4A2A05, 0x8A5410 end
+        rows[1] = { part(ad.title, ink, 0, flat) }
+        if ad.time then
+            table.insert(rows[1], look == TICKET and part(ad.time, 0xA3200F, 10, FLAT) or part(ad.time, 0xFFFFFF, 17, PILL + FLAT, RED))
+        end
+        table.insert(rows[1], part(ad.button or 'Открыть', look == TICKET and 0x2A1602 or 0x11151F, 14, BUTTON + FLAT, 0xFFFFFF))
+        if ad.items and #ad.items > 0 then
+            rows[2] = {}
+            for i, item in ipairs(ad.items) do rows[2][i] = part(item, soft, i > 1 and 5 or 0, flat + (i > 1 and DOT or 0), i > 1 and dot or 0) end
+        end
+    end
+    local card, at
+    if look ~= STRIP then
+        cards = cards + 1
+        at = (cards - 1) % CARDS
+        card = native.plates.card[at]
+        ffi.fill(card, ffi.sizeof 'gt_card')
+        forget(at + 1)
+        card.lines = #rows + 1
+        kept = {}
+        rows[#rows + 1] = { part('Реклама Аризоны', 0xFFFFFF) } -- лишняя строка, см. plates.card
+    end
+    for i, parts in ipairs(rows) do
+        local row = compose()
+        row.skip ' '
+        for n, one in ipairs(parts) do
+            if n > 1 then row.skip(', ') end
+            row.add(one.text, one.color, one.before, one.flags)
+        end
+        row.skip(' #' .. (card and cards or turnOf)) -- ту же рекламу могли показать и раньше
+        push(row, 'info', card and at + 1, i - 1)
+        for _, record in ipairs(pushed) do
+            record.kind = look * 16
+            for c = 1, 4 do record.skin[c - 1] = skin[c] end
+            records[#records + 1] = { record = record, hash = record.hash, size = record.size }
+        end
+    end
+    return records
+end
+
+-- Стоит ли плашка под этой точкой экрана. records: ответ plates.advert. Чат рисует её каждый кадр, поэтому
+-- смотрим только на строки, которые он нарисовал только что.
+function plates.under(records, x, y)
+    local now = win.ticks()
+    for _, one in ipairs(records) do
+        local record = one.record
+        if record.hash == one.hash and record.size == one.size and record.drawn > 0 and (now - record.drawn) % 4294967296 < 200
+            and x >= record.box[0] and x < record.box[2] and y >= record.box[1] and y < record.box[3] then return true end
+    end
+    return false
+end
+function plates.hot(records, on)
+    for _, one in ipairs(records) do
+        if one.record.hash == one.hash and one.record.size == one.size then one.record.hot = on and 1 or 0 end
+    end
+end
+
 ------------------------------------------------------------------ работают ли они
 
 function plates.ready() return config.plates and native.patched and plates.reason == nil end
 
 -- Почему сообщения идут обычным текстом, для меню.
 function plates.why()
+    if not config.plates then
+        if config.platesFell then return 'Плашки в чате я выключил сам: игра два раза подряд оборвалась сразу после них. Включить снова: «Общее», «Плашками»' end
+        return 'Плашки в чате выключены. Включить: «Общее», «Плашками»'
+    end
     if plates.reason then return plates.reason end
     if not native.patched then return 'Жду чат Аризоны. Пока сообщения идут обычным текстом' end
 end
@@ -436,10 +537,15 @@ local function tick(now)
         native.plates.on = plates.ready() and 1 or 0
         check(now)
     end
-    if config.platesTrial and trialFrom and now - trialFrom > TRIAL then
-        if held and native.plates.next_seen > 0 then config.platesOk = G.version .. ' ' .. native.chatVersion() end
-        endTrial()
-        trialFrom = nil
+    if config.platesTrial and trialFrom then
+        local drawn = held and native.plates.next_seen > 0
+        if drawn then drawnFrom = drawnFrom or now end
+        if drawn and now - drawnFrom > ENOUGH or now - trialFrom > TRIAL then
+            if drawn then config.platesOk = G.version .. ' ' .. native.chatVersion() end
+            config.platesStrikes = nil
+            endTrial()
+            trialFrom = nil
+        end
     end
     if config.plates and config.platesFell then -- включил снова сам
         config.platesFell = nil
@@ -450,18 +556,40 @@ G.events.tick(tick)
 
 -- До первого сообщения: иначе приветствие ещё ушло бы обычным текстом.
 function plates.start()
-    local fell = config.platesTrial and config.plates
+    local fell, back
     if config.platesTrial then
-        config.plates, config.platesFell = false, true
+        local strikes = (tonumber(config.platesStrikes) or 0) + 1
+        config.platesStrikes = strikes
+        U.log(('плашки сообщений: прошлый запуск оборвался на пробе, раз подряд: %d'):format(strikes))
+        if strikes >= STRIKES then
+            fell = config.plates
+            config.plates, config.platesFell, config.platesStrikes = false, G.version .. (fell and '' or ' off'), nil
+        end
         endTrial()
+    elseif config.platesFell and not config.plates and not tostring(config.platesFell):find('^' .. G.version:gsub('%.', '%%.')) then
+        -- Выключились сами в прошлой версии: в новой пробуем ещё раз. « off»: их и до обрыва не было. До 1.16 отметка
+        -- была просто true, и чаще всего её оставлял обычный выход из игры, поэтому тогда тоже включаем.
+        back = not tostring(config.platesFell):find(' off$')
+        config.platesFell = nil
+        if back then config.plates = true end
+        U.log('плашки сообщений: выключились сами в прошлой версии, пробую снова' .. (back and '' or ' только слышать чат'))
+        G.store.save()
     end
     tick(os.clock())
     if fell then
-        G.hello.later('прошлый запуск игры оборвался на новых плашках в чате, поэтому я их выключил. Включить снова: /gomez, вкладка «Общее».', nil, 'warn')
+        G.hello.later('игра два раза подряд оборвалась на новых плашках в чате, поэтому я их выключил. Включить снова: /gomez, вкладка «Общее».', nil, 'warn')
+    elseif back then
+        G.hello.later('плашки в чате снова включены. Я выключил их сам, когда игра закрылась сразу после входа. Не нужны, выключи в «Общем».')
     end
 end
 
-function plates.stop() if config.platesTrial then endTrial() end end
+-- Обычный выход из игры или перезапуск скрипта: это не обрыв.
+function plates.stop()
+    if not config.platesTrial then return end
+    endTrial()
+    trialFrom = nil
+end
+G.events.atLeave(plates.stop)
 
 ------------------------------------------------------------------ образец в меню
 

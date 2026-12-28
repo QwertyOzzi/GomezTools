@@ -1,6 +1,6 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
 -- Вкладка «Онлайн»: сколько времени проведено в игре, по дням и аккаунтам. Считает его
--- hud\lib\ArzOnline.lua, а то, что он теряет, прибавляет core\playtime.lua. Сюда приходят готовые
+-- hud\arz\ArzOnline.lua, а то, что он теряет, прибавляет core\playtime.lua. Сюда приходят готовые
 -- данные (hud.online, те же, что у баннера), обратно уходят просьбы: { action = 'set', key = 'goalMin', value = 180 }.
 local G, hud = ...
 local U, ui = G.util, G.ui
@@ -349,7 +349,7 @@ end)
 local function whyEmpty()
     local state = hud.state()
     if hud.missing.ArzOnline then
-        return 'Нет библиотеки ArzOnline.lua. Положи файл в moonloader\\GomezTools\\hud\\lib и перезапусти скрипт.', 'err'
+        return 'Потерялся файл hud\\arz\\ArzOnline.lua. Поставь GomezTools заново.', 'err'
     end
     if not state then return 'Учёт онлайна запускается…', 'text3' end
     if not state.online then return 'Учёт онлайна не запустился, причина записана в moonloader.log.', 'err' end

@@ -9,8 +9,8 @@ local theme = {
     raised  = 0x23272F, -- то же под курсором
     line    = 0x2A2E36, -- разделители и рамки
     text    = 0xE4E6EA,
-    text2   = 0x8B909A, -- подписи
-    text3   = 0x5A5F68, -- выключенное
+    text2   = 0xA9AFBA, -- подписи
+    text3   = 0x747A85, -- выключенное
     ok      = 0x5BBE7A,
     warn    = 0xD9A84E,
     err     = 0xD9534F,
@@ -80,7 +80,10 @@ function theme.byName(id)
 end
 
 -- 'hud' в настройках: берём цвет, выбранный во вкладке HUD.
-theme.config = G.store.section('common', { accent = 'hud', scale = 100, toasts = true, greeting = true, plates = true, snow = 'winter', motion = true, blur = 'light' })
+theme.config = G.store.section('common', { accent = 'hud', scale = 100, menu = 0, toasts = true, greeting = true, plates = true, adverts = true, advertStyle = 'window', snow = 'winter', motion = true, blur = 'light' })
+
+-- Раньше размер был один на всё. Меню при нём мелкое, издалека не прочитать, поэтому своё оно начинает с четверти больше.
+if theme.config.menu == 0 then theme.config.menu = math.min(200, floor(theme.config.scale * 1.25 / 5 + 0.5) * 5) end
 
 function theme.refresh()
     local id = theme.config.accent

@@ -46,30 +46,36 @@ local function mine() return KINDS[cfg.speedoKind] and cfg[cfg.speedoKind] end
 
 local function write() G.store.save() G.store.flush() end -- записать на диск сразу: при вылете будет поздно
 
--- Первые секунды каждой новой версии пробные. Если игра за это время оборвётся, при следующем запуске вернётся обычный
--- спидометр. Отметка стоит, только пока мы занимаем видеокарту: пешком её нет, и чужой вылет на спидометр не спишется.
+-- Первые секунды каждой новой версии пробные. Если игра за это время оборвётся два раза подряд, при следующем запуске
+-- вернётся обычный спидометр: один раз это мог быть и обычный выход, игра часто закрывается сразу, не предупредив скрипты.
+-- Отметка стоит, только пока мы занимаем видеокарту: пешком её нет, и чужой вылет на спидометр не спишется.
+local STRIKES = 2
 local function trial(on)
     local my = mine()
-    if not my or on and my.proven == G.version or my.trial == on then return end
+    if not my or on and (my.proven == G.version or G.events.left()) or my.trial == on then return end
     my.trial = on
     write()
 end
+
+G.events.atLeave(function() trial(false) end)
 
 function cosmo.start()
     local broken = cfg.winter.shooting
     if broken ~= '' then -- оборвалось, пока снимали машину: спидометр ни при чём, больше не снимаем только эту модель
         cfg.winter.shooting, cfg.winter.skip[broken] = '', true
-        for id in pairs(KINDS) do cfg[id].trial = false end
+        for id in pairs(KINDS) do cfg[id].trial, cfg[id].strikes = false, nil end
         G.store.save()
         G.hello.later('прошлый запуск игры оборвался, когда я снимал машину с ID ' .. broken .. ' для спидометра. Больше её не снимаю, вместо неё будет картинка.', 'HUD', 'warn')
     end
     for id, kind in pairs(KINDS) do
         if cfg[id].trial then
-            cfg[id].trial = false
+            local strikes = (tonumber(cfg[id].strikes) or 0) + 1
+            cfg[id].trial, cfg[id].strikes = false, strikes < STRIKES and strikes or nil
             G.store.save()
-            if cfg.speedoKind == id then
+            U.log(('%s: прошлый запуск игры оборвался на пробе, раз подряд: %d'):format(kind.name, strikes))
+            if strikes >= STRIKES and cfg.speedoKind == id then
                 cfg.speedoKind = 'usual'
-                G.hello.later(('прошлый запуск игры оборвался на %s, поэтому я вернул обычный. Включить снова: /gomez, «HUD», «Вид спидометра».'):format(kind.at), 'HUD', 'warn')
+                G.hello.later(('игра два раза подряд оборвалась на %s, поэтому я вернул обычный. Включить снова: /gomez, «HUD», «Вид спидометра».'):format(kind.at), 'HUD', 'warn')
             end
         end
     end
@@ -309,7 +315,7 @@ local function draw()
         drawnFor = drawnFor + dt
         local my = mine()
         if my and drawnFor > PROOF and my.proven ~= G.version then
-            my.trial, my.proven = false, G.version
+            my.trial, my.proven, my.strikes = false, G.version, nil
             G.store.save()
         end
     end

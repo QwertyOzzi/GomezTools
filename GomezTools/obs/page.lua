@@ -136,13 +136,13 @@ local function drawLink()
     ui.field('Адрес', 'OBS на этом же компьютере: 127.0.0.1. На другом: его IP', cfg.main, 'host', { max = 64, trim = true })
     ui.field('Порт', 'По умолчанию 4455', cfg.main, 'port', { digits = true, max = 5, low = 1, high = 65535, font = 'mono' })
     ui.row('Пароль', 'Хранится в data\\secrets.json, этот файл никому не отправляй', 268 * S, 28 * S, function(x, y, w)
-        local new = ui.inputAt('##password', x, y, w - 84 * S, obs.secret.password, { max = 128, password = not showPassword })
+        local new = ui.inputAt('##password', x, y, w - 100 * S, obs.secret.password, { max = 128, password = not showPassword })
         if new then
             obs.secret.password = new
             client.wrongPassword = false
             G.store.save('secrets')
         end
-        if ui.buttonAt('##show', x + w - 76 * S, y, 76 * S, showPassword and 'Скрыть' or 'Показать') then showPassword = not showPassword end
+        if ui.buttonAt('##show', x + w - 92 * S, y, 92 * S, showPassword and 'Скрыть' or 'Показать') then showPassword = not showPassword end
     end)
     ui.bool('Подключаться самому', 'При входе в игру и после обрыва связи', cfg.main, 'autoconnect')
 
@@ -503,7 +503,7 @@ local function drawProofItem(item)
     if hovered and item.picture then ui.hover('Открыть скриншот или видео') end
     if pressed and item.picture then media.play(item.picture) end
 
-    local bw = 136 * S
+    local bw = 150 * S
     local tx, room = x + pw + 14 * S, w - pw - 14 * S - bw - 16 * S
     local fw = G.byId.forum and G.events.alive('forum') and ui.measure('Жалоба') + 24 * S or 0 -- жалоба по этому доказательству
     local _, th = ui.measure('А', 'semi')

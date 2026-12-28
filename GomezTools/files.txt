@@ -1,4 +1,4 @@
-# 1.15
+# 1.16
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -11,6 +11,7 @@ GomezTools/call/sound.lua
 GomezTools/call/telegram.lua
 GomezTools/call/words.bin
 GomezTools/core/account.lua
+GomezTools/core/advert.lua
 GomezTools/core/blur.lua
 GomezTools/core/chat.lua
 GomezTools/core/command.lua
@@ -63,6 +64,9 @@ GomezTools/gov/init.lua
 GomezTools/gov/kf.lua
 GomezTools/gov/page.lua
 GomezTools/hud/ArizonaHUD.lua
+GomezTools/hud/arz/ArzBridge.lua
+GomezTools/hud/arz/ArzHudDevTools.lua
+GomezTools/hud/arz/ArzOnline.lua
 GomezTools/hud/carbase.lua
 GomezTools/hud/cars.lua
 GomezTools/hud/cars.txt

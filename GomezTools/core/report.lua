@@ -123,7 +123,7 @@ function report.make(done)
         local chat = G.native.chatModule() and G.native.chatVersion() or 'нет'
         return ('MoonLoader %s, чат Аризоны %s, интерфейс %s'):format(tostring(getMoonloaderVersion()), chat, G.byId.hud and G.byId.hud.weapons and G.byId.hud.weapons.sign or '?')
     end)
-    line('Экран', function() local w, h = getScreenResolution() return ('%dx%d, размер меню %d%%'):format(w, h, G.theme.config.scale) end)
+    line('Экран', function() local w, h = getScreenResolution() return ('%dx%d, размер меню %d%%'):format(w, h, G.theme.config.menu) end)
     line('Плашки в чате', function() local why = G.plates.why() return why or 'есть' end)
     if done and done.frames > 0 then
         local time = done.last - done.from
@@ -161,6 +161,11 @@ function report.make(done)
     out[#out + 1] = #errors == 0 and 'Ошибок с начала игры нет' or 'Последние ошибки:'
     for i = 1, math.min(#errors, 5) do
         out[#out + 1] = ('%s [%s] %s: %s'):format(os.date('%H:%M:%S', errors[i].at), errors[i].id or 'core', errors[i].place, U.cut(errors[i].text, 900))
+    end
+    if #G.advert.log > 0 then
+        out[#out + 1] = ''
+        out[#out + 1] = 'Реклама Аризоны:'
+        for _, text in ipairs(G.advert.log) do out[#out + 1] = text end
     end
     report.text = report.clean(table.concat(out, '\r\n'))
     report.at = os.time()

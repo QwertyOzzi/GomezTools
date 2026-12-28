@@ -21,11 +21,12 @@ hud.cosmo = cosmo
 hud.weapons = G.load('hud/weapons', hud) -- картинки оружия: как они сейчас называются в файлах игры
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
-local FILES = G.root .. '\\hud'       -- программа: двигатель, страница cef\*.js, библиотеки lib\*.lua
+local FILES = G.root .. '\\hud'       -- программа: двигатель, страница cef\*.js, его библиотеки arz\*.lua
 local DATA  = G.root .. '\\data\\hud' -- накопленное: cef\daily_money.json, настройки, onlineUA
 
 local LIBS = { 'ArzBridge', 'ArzOnline', 'ArzHudDevTools' }
 hud.missing = {} -- каких библиотек нет
+local libs = {}   -- имя -> где лежит
 
 -- Работающий двигатель: env его глобальные переменные, commands и events то, на что он подписался,
 -- later действия из общего меню. nil, пока блок выключен.
@@ -67,14 +68,16 @@ end
 local function move()
     U.fs.folder(DATA)
     U.fs.folder(DATA .. '\\cef')
-    U.fs.folder(FILES .. '\\lib')
 
-    -- библиотеки проверяем при каждом запуске: их могли положить в moonloader\lib позже
-    hud.missing = {}
+    -- До 1.16 библиотеки приходилось класть руками в hud\lib. Теперь они свои, а та папка нужна прошлым версиям:
+    -- на неё вернётся тот, кто откатит обновление.
+    hud.missing, libs = {}, {}
     for _, name in ipairs(LIBS) do
-        local mine = ('%s\\lib\\%s.lua'):format(FILES, name)
-        for _, place in ipairs { '\\lib\\', '\\', '\\cef\\' } do bring(OLD .. place .. name .. '.lua', mine) end
-        if not U.fs.exists(mine) then hud.missing[name] = true end
+        for _, place in ipairs { '\\arz\\', '\\lib\\' } do
+            local path = FILES .. place .. name .. '.lua'
+            if not libs[name] and U.fs.exists(path) then libs[name] = path end
+        end
+        if not libs[name] then hud.missing[name] = true end
     end
 
     if cfg.moved then return end
@@ -169,7 +172,7 @@ function hud.command(name, arg)
         return inside(run, fn, arg)
     end
     local loaded = run and run.commands.hudmenu
-    G.chat.say(loaded and 'для этого нужна библиотека из GomezTools\\hud\\lib, её нет.' or 'ещё загружается, попробуй через секунду.', 'HUD', loaded and 'err' or 'info')
+    G.chat.say(loaded and 'для этого нужна библиотека из GomezTools\\hud\\arz, её нет. Поставь GomezTools заново.' or 'ещё загружается, попробуй через секунду.', 'HUD', loaded and 'err' or 'info')
 end
 
 -- Сделать что-то с двигателем из меню: fn(env) выполнится в ближайшем кадре в обычном потоке.
@@ -414,8 +417,8 @@ local function build()
         if loaded[name] ~= nil then return loaded[name] end
         local short = name:match('[^.\\/]+$')
         for _, lib in ipairs(LIBS) do
-            if lib == short and not hud.missing[lib] then
-                local part, why = env.loadfile(('%s\\lib\\%s.lua'):format(FILES, lib))
+            if lib == short and libs[lib] then
+                local part, why = env.loadfile(libs[lib])
                 if not part then error(why, 0) end
                 loaded[name] = part(name) or true
                 return loaded[name]
@@ -608,7 +611,7 @@ function hud.start()
     move()
     bringTheirs()
     if hud.missing.ArzBridge then
-        G.hello.later('нет библиотеки ArzBridge.lua, часть настроек не дойдёт до экрана. Положи её в moonloader\\GomezTools\\hud\\lib.', 'HUD', 'err')
+        G.hello.later('потерялся файл hud\\arz\\ArzBridge.lua, часть настроек не дойдёт до экрана. Поставь GomezTools заново.', 'HUD', 'err')
     end
     cosmo.start()
     run = build()

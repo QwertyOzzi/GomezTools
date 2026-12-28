@@ -7,8 +7,9 @@ local im, Vec2 = ui.im, raw.ImVec2
 
 local menu = { open = false, page = {} }
 
-local WIDTH, HEIGHT = 860, 700
+local WIDTH, HEIGHT = 900, 700
 local HEADER = 48
+local LAST = 0x2000000 -- флаг подсказок ImGui: такое окно всегда поверх остальных
 local SHOW, HIDE, TURN = 0.2, 0.13, 0.22 -- сек: меню проявляется, гаснет, сменилась страница
 
 local state = G.store.section('menu', { tab = 'general', x = -1, y = -1 })
@@ -228,6 +229,93 @@ local function drawBody(list)
     theme.alpha = before
 end
 
+------------------------------------------------------------------- примерка размера
+
+-- Пока тащат ползунок размера, над ним видно, каким всё станет. Кусочек меню рисует тот же код, что и само меню,
+-- только в новом размере: на него смотрят, а нажать нельзя.
+local ROWS = { { 'Анти-АФК', 'Включается сам на нужных аккаунтах', true }, { 'Плашки ников', 'Цветные плашки на никах прямо в чате Аризоны', false } }
+local TOASTS = { { 'OBS: запись пошла', 'ok' }, { 'Бензина мало: 9 л', 'warn' } }
+local look = {} -- what: menu или scale, percent, y и h ползунка
+
+function menu.sample() -- все буквы примерки, для неё собирается свой крупный шрифт
+    local text = {}
+    for _, tab in ipairs(menu.tabs()) do text[#text + 1] = tab.title end
+    for _, list in ipairs { ROWS, TOASTS } do for _, row in ipairs(list) do text[#text + 1] = row[1] text[#text + 1] = row[2] end end
+    return table.concat(text, ' ')
+end
+
+local function lookMenu(x, y, w, list)
+    local S = ui.S
+    ui.protect(nil, 'примерка', drawHeader, x, y, w, list)
+    raw.SetCursorScreenPos(Vec2(x + ui.PAD * S, y + HEADER * S + 8 * S))
+    ui.width = w - 2 * ui.PAD * S
+    for i, row in ipairs(ROWS) do
+        ui.row(row[1], row[2], 32 * S, 18 * S, function(at, top) ui.switchAt('##look' .. i, at, top, row[3]) end)
+    end
+    ui.width = nil
+end
+
+local function lookToasts(x, y, w)
+    local S = ui.S
+    y = y + 10 * S
+    for _, item in ipairs(TOASTS) do
+        local tw, th = ui.measure(item[1])
+        local left, h = math.floor(x + (w - tw - 28 * S) / 2), th + 16 * S
+        ui.box(left, y, tw + 28 * S, h, 'surface')
+        ui.frame(left, y, tw + 28 * S, h, 'line')
+        ui.list():AddRectFilled(Vec2(left, y), Vec2(left + 2 * S, y + h), ui.c(item[2]))
+        ui.text(left + 14 * S, y + 8 * S, item[1])
+        y = y + h + 6 * S
+    end
+end
+
+local LOOKS = {
+    ['##Размер менюmenu'] = { set = 'menu', key = 'menu', height = 48 + 8 + 2 * 54 + 6 },
+    ['##Размер окон поверх игрыscale'] = { set = 'over', key = 'scale', height = 2 * 42 + 14 },
+}
+
+local function drawLook(list)
+    local held = ui.held
+    local kind = held and held.frame == raw.GetFrameCount() and LOOKS[held.id]
+    if kind then look.kind, look.y, look.h, look.percent = kind, held.y, held.h, theme.config[kind.key] end
+    local part = ui.anim(-7.25, kind and 1 or 0, 14)
+    if part <= 0 or not look.kind then return end
+    kind = look.kind
+
+    local screen, S = raw.GetIO().DisplaySize, ui.S
+    local text = ('%s %d%%'):format(kind.set == 'menu' and 'Таким будет меню:' or 'Такими будут уведомления:', look.percent)
+    local tw, th = ui.measure(text, 'small')
+    local caption = math.floor(th + 12 * S)
+    ui.tryOn(kind.set, look.percent)
+    local w = math.min(kind.set == 'menu' and WIDTH * ui.S or 420 * ui.S, screen.x - 16)
+    if kind.set == 'menu' and w > screen.x - 17 then text = text .. ', во всю ширину экрана' end
+    -- над ползунком, а если там тесно, под ним
+    local h, gap = math.floor(kind.height * ui.S) + caption, 14 * S
+    local above, below = look.y - gap - 8, screen.y - 8 - look.y - look.h - gap
+    local up = above >= h or above >= below
+    h = math.min(h, math.floor(up and above or below))
+    local x = U.clamp(menu.x + (WIDTH * S - w) / 2, 8, math.max(8, screen.x - w - 8))
+    local y = up and look.y - gap - h or look.y + look.h + gap
+    x, y, w = math.floor(x), math.floor(y), math.floor(w)
+
+    local F, before = raw.WindowFlags, theme.alpha
+    theme.alpha = before * part
+    im.PushStyleVarFloat(raw.StyleVar.Alpha, math.max(theme.alpha, 0.05))
+    raw.SetNextWindowPos(Vec2(x, y), raw.Cond.Always)
+    raw.SetNextWindowSize(Vec2(w, h), raw.Cond.Always)
+    im.Begin('##look', nil, F.NoTitleBar + F.NoResize + F.NoMove + F.NoScrollbar + F.NoSavedSettings + F.NoInputs + F.NoFocusOnAppearing + LAST)
+    im.PushClipRect(Vec2(x, y), Vec2(x + w, y + h - caption), true)
+    if kind.set == 'menu' then lookMenu(x, y, w, list) else lookToasts(x, y, w) end
+    im.PopClipRect()
+    ui.use('menu')
+    ui.box(x, y + h - caption, w, caption, 'surface', 1, 0)
+    ui.text(x + (w - ui.measure(text, 'small')) / 2, y + h - caption + (caption - th) / 2, text, 'text', 'small')
+    ui.frame(x, y, w, h, 'accent', 0.7)
+    im.End()
+    im.PopStyleVar(1)
+    theme.alpha = before
+end
+
 local function drawWindow()
     local S = ui.S
     local screen = raw.GetIO().DisplaySize
@@ -236,6 +324,7 @@ local function drawWindow()
         menu.placed = S
         local x = state.x >= 0 and state.x or (screen.x - w) / 2
         local y = state.y >= 0 and state.y or (screen.y - h) / 2
+        if menu.w then x, y = menu.x + (menu.w - w) / 2, menu.y + (menu.h - h) / 2 end -- сменили размер: середина на месте
         menu.x, menu.y = U.clamp(x, 0, math.max(0, screen.x - w)), U.clamp(y, 0, math.max(0, screen.y - h))
         menu.moving = true
     end
@@ -245,6 +334,7 @@ local function drawWindow()
         raw.SetNextWindowPos(Vec2(menu.x, menu.y + math.floor((1 - ui.ease(part)) * (menu.open and 12 or 6) * S + 0.5)), raw.Cond.Always)
         menu.moving = part < 1
     end
+    menu.w, menu.h = w, h
     raw.SetNextWindowSize(Vec2(w, h), raw.Cond.Always)
 
     theme.alpha = ui.ease(part)
@@ -271,6 +361,8 @@ local function drawWindow()
     im.End()
     im.PopStyleVar(1)
     ui.protect(nil, 'снег', G.snow.frame, p.x, p.y, w)
+    ui.protect(nil, 'примерка размера', drawLook, list)
+    ui.use('menu')
 end
 
 local sub
@@ -280,7 +372,9 @@ sub = raw.OnFrame(function()
 end, ui.before, function()
     ui.tick()
     ui.shift, ui.leaving = 0, not menu.open
+    ui.use('menu')
     ui.protect(nil, 'меню', drawWindow)
+    ui.use('over')
     ui.leaving = false
     theme.alpha = 1
     ui.after()

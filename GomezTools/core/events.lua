@@ -267,6 +267,26 @@ function E.shutdown(quit)
     call('web', 'drop')
 end
 
+-- Игру закрывают. Она часто завершается сразу, и до onScriptTerminate дело не доходит, поэтому снимаем пробы
+-- и пишем настройки уже здесь. Если окно спросит «точно?» и игра останется, ничего не случилось: проба начнётся заново.
+local leavers, left = {}, nil
+function E.atLeave(fn) leavers[#leavers + 1] = fn end
+function E.left() return left ~= nil and os.clock() - left < 10 end -- только что закрывали: новых проб не начинаем
+function E.leaving()
+    left = os.clock()
+    for _, fn in ipairs(leavers) do pcall(fn) end
+    if G.store then pcall(G.store.flush) end
+end
+addEventHandler('onWindowMessage', function(message, wparam)
+    if message == 0x10 or message == 0x02 or message == 0x16 -- WM_CLOSE, WM_DESTROY, WM_ENDSESSION
+        or message == 0x112 and bit.band(wparam, 0xFFF0) == 0xF060 then E.leaving() end -- крестик и Alt+F4
+end)
+pcall(addEventHandler, 'onQuitGame', function() E.leaving() end)
+E.samp(nil, 'onSendCommand', function(text)
+    local word = tostring(text):lower():match('^/(%S+)')
+    if word == 'q' or word == 'quit' then E.leaving() end
+end)
+
 addEventHandler('onScriptTerminate', function(scr, quit)
     if scr ~= thisScript() then return end
     E.unloading = true

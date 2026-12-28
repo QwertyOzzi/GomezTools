@@ -54,6 +54,10 @@ enum { SIDES = 16 };                               /* точка состоян�
 /* piece.kind, младший байт: черта перед частью, ник, точка перед частью (полная или кольцом), вместо букв
    знак проекта. Остальное: цвет точки */
 enum { LINE = 1, NICK = 2, DOT = 4, RING = 8, BOT = 16 };
+/* и только в рекламе: слово на цветной подложке, кнопка, буквы без тени. Цвет подложки там же, где цвет точки */
+enum { PILL = 32, BUTTON = 64, FLAT = 128 };
+/* Вид плашки, четвёртый бит record.kind и дальше: своя, а у рекламы окно, билет и одна строка */
+enum { OWN, WINDOW, TICKET, STRIP };
 enum { SLIDE = 260, SHINE_FROM = 200, SHINE = 900, FRESH = 1500, LATE = 4000, NEVER = 1000000, CYCLE = 14000 }; /* мс */
 enum { LIGHT_FROM = 180, LIGHT_EACH = 150, LIGHT = 240 };  /* мс: точки загораются по очереди */
 enum { DRAW_FROM = 60, DRAW = 560, WAKE = 160, BLINK = 200, AGAIN = 300, EACH = 5600 }; /* мс: знак рисуется линией, бот открывает глаза и моргает */
@@ -61,18 +65,25 @@ enum { POINTS = 32, CAP = 4, RIBS = POINTS + 2 * CAP };
 
 typedef struct { u16 from, to; float before; u32 color, kind; } piece;
 /* tick: когда отправили, shown: когда впервые нарисовали, card: номер блока с единицы, line: какая в нём строка */
-typedef struct { u32 hash, size, kind, tick, shown, hits, count, card, line; piece piece[PIECES]; } record;
+/* Только у рекламы. skin: три цвета перелива и цвет кнопки, hot: над плашкой мышь (ставит Lua),
+   drawn, box: когда и где чат нарисовал эту строку, по ним Lua узнаёт, что нажали на неё. */
+typedef struct {
+    u32 hash, size, kind, tick, shown, hits, count, card, line, hot, drawn, skin[4]; float box[4];
+    piece piece[PIECES];
+} record;
 /* Блок. Строк текста в нём на одну меньше, чем строк чата, чтобы сверху и снизу был воздух. У последней строки
    чата текст свой, его видно, только если блок развалился: между строками влезла чужая.
    row, text: разметка и буквы каждой строки, их оставляет find. at, size, wide: где стоят части и какой ширины
    строка, measured, now: при каком вызове rect и в какое время это меряли. y, turn: где и когда чат рисовал
-   строку, gap: сколько от неё до следующей, step: последнее измеренное из них. */
+   строку, gap: сколько от неё до следующей, step: последнее измеренное из них. knob: у рекламы левый край кнопки
+   (у билета линия отрыва), правый её край и место букв. */
 typedef struct {
     u32 lines, shown, measured, now; float step;
     record* row[LINES];
     float wide[LINES], y[LINES], gap[LINES]; u32 turn[LINES];
     float at[LINES][PIECES], size[LINES][PIECES];
     char text[LINES][LONGEST];
+    float knob[3];
 } card;
 
 typedef struct { const char* at; u32 size, tick, part; char text[SAID_LONG]; } slot;
@@ -98,6 +109,7 @@ typedef struct {
     u32 calls, missed, miss_size;
     char miss[256];
     /* между фоном и текстом одной строки */
+    u32 now_look;
     record* now;
     vec2 tail;                                     /* где последняя часть, её дописывает сам чат */
     float x, y0, y1, k, alpha, at[PIECES], wide[PIECES];
@@ -228,6 +240,8 @@ static float margin(item* it) {
 }
 
 static float snap(float y) { return (float)(int)(y + .501f); }
+static float clamp(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
+static u32 look_of(const record* r) { return r->kind >> 4 & 7; }
 
 /* Размеры блока заданы в пикселях для обычного чата, где строка высотой 17 и шаг 19. */
 enum { TALL = 17, STEP = 19, AIR = 4, ROW = 18, SIDE = 12, BIG = 42, AFTER = 13 };
@@ -237,12 +251,12 @@ static float px(float k, float n) { return n * 18 / TALL * k; }
 static float small(float k) { return snap(13.76f * k); }
 static float large(float k, u32 lines) {
     float fit = (float)(lines - 1) * STEP + TALL - 2 * AIR - 18;
-    return snap(px(k, fit < BIG ? fit : BIG));
+    return snap(px(k, clamp(fit, 18, BIG)));
 }
 
 /* Где стоит каждая часть строки. Возвращает ширину всей плашки. */
 static float layout(item* it, const char* text, u32 size, const record* r, float k, float* at, float* wide) {
-    float x = 9 * k, after = x, extra = margin(it);
+    float x = (look_of(r) == STRIP ? 8 : 9) * k, after = x, extra = margin(it);
     if (r->card) { after = px(k, SIDE); x = after + large(k, S.card[r->card - 1].lines) + px(k, AFTER); }
     for (u32 i = 0; i < r->count && i < PIECES; i++) {
         const piece* p = &r->piece[i];
@@ -271,8 +285,6 @@ EXPORT float extra(item* it) {
 }
 
 /* ------------------------------------------------------------------------- фон */
-
-static float clamp(float v, float low, float high) { return v < low ? low : v > high ? high : v; }
 
 static const u8 stops[4] = { 0, 90, 180, 255 };    /* места трёх цветов на круге: 0, 0.35, 0.7, снова первый */
 static const float turn[CORNER][2] = { { 1, 0 }, { .92388f, .38268f }, { .70711f, .70711f }, { .38268f, .92388f }, { 0, 1 } };
@@ -384,6 +396,28 @@ static u32 age_of(item* it, record* r, u32 now) {
 
 /* Строки блока меряем все сразу и раз за кадр, на первой, до которой дошёл чат: остальных он с тех пор ещё не
    рисовал. Время у них тоже общее, иначе часы могут перескочить посреди блока. */
+/* У рекламы кнопка стоит справа от всех строк, поэтому место ей находим, когда они уже измерены. */
+static void knob(card* c) {
+    float most = 0, k = S.k;
+    u32 push = PIECES, ticket = look_of(c->row[0]) == TICKET;
+    for (u32 i = 0; i + 1 < c->lines; i++) {
+        const record* r = c->row[i];
+        for (u32 n = 0; r && n < r->count && n < PIECES; n++) {
+            if (r->piece[n].kind & BUTTON) { if (!i) push = n; continue; }
+            float end = c->at[i][n] + c->size[i][n] + (r->piece[n].kind & PILL ? 7 * k : 0);
+            if (end > most) most = end;
+        }
+        c->wide[i] = 0;
+    }
+    c->knob[0] = c->knob[1] = 0;
+    c->wide[0] = most + px(k, SIDE);
+    if (push == PIECES) return;
+    c->knob[0] = snap(most + (ticket ? 18 : 16) * k);
+    c->knob[2] = c->knob[0] + (ticket ? 15 : 12) * k;
+    c->knob[1] = c->knob[2] + c->size[0][push] + (ticket ? 15 : 12) * k;
+    c->wide[0] = c->knob[1] + (ticket ? 0 : 10 * k);
+}
+
 static void measure(item* it, card* c, u32 number, u32 line) {
     if ((int)(c->measured - c->turn[line]) > 0) return;
     c->measured = S.turn;
@@ -393,6 +427,7 @@ static void measure(item* it, card* c, u32 number, u32 line) {
         if (r && (r->card != number || r->line != i)) r = c->row[i] = 0;    /* место заняло другое сообщение */
         c->wide[i] = r ? layout(it, c->text[i], r->size, r, S.k, c->at[i], c->size[i]) : 0;
     }
+    if (c->row[0] && look_of(c->row[0])) knob(c);
 }
 
 /* Целый пиксель. При прокрутке чат часто стоит ровно на половине, поэтому граница округления сдвинута: иначе из-за
@@ -411,7 +446,7 @@ static int join(card* c, u32 i) {
     }
     for (u32 n = 0; n + 1 < c->lines; n++) if (c->gap[n] && (c->gap[n] < own * .8f || c->gap[n] > own * 1.8f)) return 0;
     float step = c->step ? c->step : own * STEP / TALL, gap = (step - own) / 2;
-    float base = even(S.y0 - step * i), air = even(own * AIR / TALL);
+    float base = even(S.y0 - step * i), air = even(own * (c->row[i] && look_of(c->row[i]) ? 2 : AIR) / TALL);
     S.top = base + air;
     S.bottom = base + even(step * (c->lines - 1) + own) - air;
     if (i) S.low = base + even(step * i - gap);
@@ -650,6 +685,163 @@ static float awake(u32 beat, u32 wake, int always) {
     return open * (2 - open);
 }
 
+/* --------------------------------------------------------------------- реклама */
+
+static u32 mix(u32 a, u32 b, float t) {
+    u32 color = 0;
+    for (u32 shift = 0; shift < 24; shift += 8) {
+        float from = (float)(a >> shift & 255), to = (float)(b >> shift & 255);
+        color |= (u32)(from + (to - from) * t + .5f) << shift;
+    }
+    return color;
+}
+
+/* Край фигуры: скруглённый, выгрызенный (половинка дырки билета), наклонный или просто ровный, встык с соседней. */
+enum { ROUND, BITE, SLANT, PLAIN };
+enum { ACROSS = 14, MOST = ACROSS + 2 * CORNER, LEAN = 4 };
+typedef struct { float x, down, nx, ny, lean, alpha; } column;    /* down: на сколько край ниже верха фигуры, nx, ny: куда смотрит */
+/* ramp: три цвета слева направо на отрезке from, wide. shine: где сейчас блик, alpha: непрозрачность */
+typedef struct { const u32* ramp; float from, wide, lift, shine, alpha; } dye;
+
+static u32 side(column* c, float x, float round, u32 kind, float way) {
+    if (kind == PLAIN) { c->x = x; c->down = c->nx = c->lean = 0; c->ny = c->alpha = 1; return 1; }
+    if (kind == SLANT) {
+        for (u32 i = 0; i < 2; i++) {              /* второй столбик в пикселе от первого, прозрачный */
+            c[i].x = x + way * ((float)i - .5f); c[i].down = c[i].nx = 0; c[i].ny = 1; c[i].lean = LEAN; c[i].alpha = i ? 0 : 1;
+        }
+        return 2;
+    }
+    for (u32 i = 0; i < CORNER; i++) {
+        float a = turn[i][0], b = turn[i][1];
+        c[i].lean = 0; c[i].alpha = 1; c[i].ny = b; c[i].nx = way * a;
+        if (kind == ROUND) { c[i].x = x - way * round * (1 - a); c[i].down = round * (1 - b); }
+        else { c[i].x = x - way * round * a; c[i].down = round * b; }
+    }
+    return CORNER;
+}
+
+static __attribute__((noinline)) void panel(list* l, float x0, float y0, float x1, float y1, u32 left, u32 right, float round, const dye* d) {
+    column all[MOST], end[CORNER];
+    u32 count = 0, n;
+    if (round > (y1 - y0) / 2) round = (y1 - y0) / 2;
+    if (S.block && (y1 <= S.low || y0 >= S.high)) return;
+    n = side(end, x0, round, left, -1);
+    for (u32 i = 0; i < n; i++) all[count++] = left == ROUND ? end[i] : end[n - 1 - i];
+    float from = left == ROUND || left == BITE ? x0 + round : x0 + 1, to = right == ROUND || right == BITE ? x1 - round : x1 - 1;
+    if (left == SLANT) from += LEAN * S.k;
+    if (right == SLANT) to -= LEAN * S.k;
+    for (u32 i = 1; i <= ACROSS && to > from; i++) {
+        column* c = &all[count++];
+        c->x = from + (to - from) * (float)i / (ACROSS + 1); c->down = c->nx = c->lean = 0; c->ny = c->alpha = 1;
+    }
+    n = side(end, x1, round, right, 1);
+    for (u32 i = 0; i < n; i++) all[count++] = right == ROUND ? end[n - 1 - i] : end[i];
+    u32 vertices = count * ROWS, indices = (count - 1) * (ROWS - 1) * 6 + 12;
+    S.names->reserve(l, indices, vertices);
+    vertex* v = l->vertices; u16* to16 = l->indices;
+    for (u32 i = 0; i < count; i++) {
+        const column* c = &all[i];
+        float in = c->down + c->ny * .5f, out = c->down - c->ny * .5f, xi = c->x - c->nx * .5f, xo = c->x + c->nx * .5f;
+        float ys[ROWS] = { y0 + out, y0 + in, y0 + in + 1, y1 - in - 1, y1 - in, y1 - out };
+        if (ys[2] > ys[3]) ys[2] = ys[3] = (y0 + y1) / 2;
+        float place = clamp((c->x - d->from) / d->wide, 0, 1) * 2;
+        u32 color = place < 1 ? mix(d->ramp[0], d->ramp[1], place) : mix(d->ramp[1], d->ramp[2], place - 1);
+        for (u32 r = 0; r < ROWS; r++) {
+            float white = r == 1 ? d->lift : 0, far = (xi + .7f * (ys[r] - y0) - d->shine) / (90 * S.k);
+            if (far > -1 && far < 1) { far = 1 - far * far; white += .3f * far * far; }
+            v->x = (r == 0 || r == ROWS - 1 ? xo : xi) + c->lean * S.k * (r < ROWS / 2 ? 1 : -1);
+            v->y = ys[r];
+            v->u = l->uv->x; v->v = l->uv->y;
+            v->color = fade(white > 0 ? mix(color, 0xFFFFFF, white) : color, r == 0 || r == ROWS - 1 ? 0 : c->alpha * d->alpha);
+            v++;
+        }
+    }
+    u32 f = l->first;
+    for (u32 c = 0; c + 1 < count; c++) for (u32 r = 0; r + 1 < ROWS; r++) {
+        u32 a = f + c * ROWS + r, b = a + ROWS;
+        to16[0] = a; to16[1] = b; to16[2] = b + 1; to16[3] = a; to16[4] = b + 1; to16[5] = a + 1;
+        to16 += 6;
+    }
+    for (u32 i = 0; i < 2; i++) {                  /* боковой край между скруглениями */
+        u32 a = f + (i ? (count - 1) * ROWS : 0), is = (i ? right : left) == ROUND;
+        to16[0] = a; to16[1] = a + is; to16[2] = is ? a + ROWS - 2 : a; to16[3] = a; to16[4] = is ? a + ROWS - 2 : a; to16[5] = is ? a + ROWS - 1 : a;
+        to16 += 6;
+    }
+    took(l, vertices, indices);
+    trim(l, vertices, indices);
+}
+
+static void solid(list* l, float x0, float y0, float x1, float y1, u32 left, u32 right, float round, u32 rgb, float alpha) {
+    u32 ramp[3] = { rgb, rgb, rgb };
+    dye d = { ramp, x0, x1 - x0, 0, -1e9f, alpha };
+    panel(l, x0, y0, x1, y1, left, right, round, &d);
+}
+
+/* Подарок линиями в квадрате size на size. Прямые стоят в целых пикселях. */
+static __attribute__((noinline)) void gift(list* l, float x, float y, float size, u32 rgb) {
+    float wide = snap(size * .085f), c;
+    if (wide < 1) wide = 1;
+    c = wide / 2;
+    float x0 = x + c, x1 = x + size - c, lid = y + snap(size * .3f) + c, box = y + snap(size * .52f) + c, end = y + size - c, in = snap(size * .09f);
+    float middle = x + snap((size - wide) / 2) + c;
+    vec2 top[5] = { { x0, lid }, { x1, lid }, { x1, box }, { x0, box }, { x0, lid - c } };
+    vec2 low[4] = { { x0 + in, box }, { x0 + in, end }, { x1 - in, end }, { x1 - in, box } };
+    vec2 tape[2] = { { middle, lid }, { middle, end } };
+    stroke(l, top, 5, wide, 1e9f, rgb);
+    stroke(l, low, 4, wide, 1e9f, rgb);
+    stroke(l, tape, 2, wide, 1e9f, rgb);
+    static const float bow[8][2] = { { 0, 0 }, { -.06f, -.11f }, { -.13f, -.21f }, { -.21f, -.26f }, { -.29f, -.24f }, { -.33f, -.16f }, { -.3f, -.06f }, { -.22f, 0 } };
+    for (u32 way = 0; way < 2; way++) {
+        vec2 p[8];
+        for (u32 i = 0; i < 8; i++) { p[i].x = middle + (way ? -bow[i][0] : bow[i][0]) * size; p[i].y = lid + bow[i][1] * size; }
+        stroke(l, p, 8, wide, 1e9f, rgb);
+    }
+}
+
+/* Фон рекламы. whole: блок целый, S.top..S.bottom вся плашка, иначе строка сама по себе. */
+static __attribute__((noinline)) void advert(list* l, const record* r, float x, float wide, int whole, u32 age) {
+    u32 look = look_of(r);
+    float k = S.k, y0 = whole ? S.top : S.y0, y1 = whole ? S.bottom : S.y1, end = x + wide;
+    float shine = S.motion && age > SHINE_FROM && age < SHINE_FROM + SHINE ? x - 90 * k + (wide + 220 * k) * (float)(age - SHINE_FROM) / SHINE : -1e9f;
+    dye d = { r->skin, x, wide, 0, shine, .97f };
+    if (whole && look == TICKET) {
+        const card* c = S.block;
+        float tear = c->knob[0] > 0 ? x + c->knob[0] : 0, hole = snap(5 * k);
+        d.lift = .4f;
+        if (!tear) panel(l, x, y0, end, y1, ROUND, ROUND, 6 * k, &d);
+        else {
+            panel(l, x, y0, tear, y1, ROUND, BITE, hole, &d);
+            u32 warm[3] = { mix(r->skin[0], 0xFFFFFF, .35f), mix(r->skin[1], 0xFFFFFF, .35f), mix(r->skin[2], 0xFFFFFF, .35f) };
+            if (r->hot) d.ramp = warm;
+            panel(l, tear, y0, end, y1, BITE, ROUND, hole, &d);
+            float dash = snap(4 * k), w = snap(2 * k), room = y1 - y0 - 2 * hole - 4 * k;
+            u32 count = (u32)((room + dash) / (2 * dash));
+            float y = snap(y0 + (y1 - y0 - (float)(2 * count - 1) * dash) / 2);
+            for (u32 i = 0; i < count; i++, y += 2 * dash) solid(l, tear - w / 2, y, tear + w / 2, y + dash, PLAIN, PLAIN, 0, r->skin[3], .7f);
+        }
+    } else if (whole) {
+        u32 edge[3] = { mix(r->skin[0], r->skin[3], .45f), mix(r->skin[1], r->skin[3], .45f), mix(r->skin[2], r->skin[3], .45f) };
+        float thin = k < 1.5f ? 1 : snap(k);
+        dye rim = d;
+        rim.ramp = edge;
+        panel(l, x, y0, end, y1, ROUND, ROUND, 6 * k, &rim);
+        d.alpha = 1;
+        panel(l, x + thin, y0 + thin, end - thin, y1 - thin, ROUND, ROUND, 6 * k - thin, &d);
+    } else {
+        panel(l, x, y0, end, y1, ROUND, ROUND, 5 * k, &d);
+        if (look == STRIP) for (u32 i = 0; i < r->count && i < PIECES; i++) {
+            const piece* p = &r->piece[i];
+            float from = x + S.at[i], to = from + S.wide[i];
+            if (p->kind & PILL) solid(l, x, y0, to + 9 * k, y1, ROUND, SLANT, 5 * k, p->kind >> 8, 1);
+            if (p->kind & BUTTON) solid(l, from - 12 * k, y0, end, y1, SLANT, ROUND, 5 * k, r->hot ? mix(p->kind >> 8, r->skin[0], .25f) : p->kind >> 8, 1);
+        }
+    }
+    if (whole) {
+        float side = large(k, S.block->lines);
+        gift(l, snap(x + px(k, SIDE)), y0 + snap((y1 - y0 - side) / 2), side, S.block->row[0] ? S.block->row[0]->piece[0].color : 0xFFFFFF);
+    }
+}
+
 EXPORT int rect(list* l, vec2** args, item* it) {
     const char* text = text_of(it);
     u32 size = it->text.size;
@@ -683,6 +875,12 @@ EXPORT int rect(list* l, vec2** args, item* it) {
         if (own > wide) wide = own;
     }
     args[1]->x = args[0]->x + wide;
+    if (look_of(r)) {
+        r->box[0] = x; r->box[1] = y0; r->box[2] = x + wide; r->box[3] = y1;
+        r->drawn = S.names->tick();
+        advert(l, r, x, wide, (int)whole, age);
+        return 1;
+    }
     S.names->reserve(l, INDICES, VERTICES);
     plate(l->vertices, l->indices, l->first, l->uv, x, y0, x + wide, y1, S.k, r->kind, now, age, 0, above, below);
     took(l, VERTICES, INDICES);
@@ -718,6 +916,11 @@ static void line(list* l, float x) {
    Ответ: насколько она уже горит, вместе с ней проявляется и текст после неё. */
 static float lamp(list* l, float x, u32 kind, u32 number) {
     float k = S.k, y = S.y0 + (S.y1 - S.y0) * .45f, on = 1, flash = 0;
+    if (S.now_look) {                              /* у рекламы просто точка между призами */
+        vec2 p[2] = { { x - .03f, y }, { x + .03f, y } };
+        stroke(l, p, 2, 3.6f * k, 1e9f, kind >> 8);
+        return 1;
+    }
     if (S.motion && S.age < LATE) {
         float past = (float)S.age - LIGHT_FROM - (float)(LIGHT_EACH * number);
         on = clamp(past / LIGHT, 0, 1);
@@ -769,6 +972,9 @@ static __attribute__((noinline)) void words(list* l, label_args* a, fonts* f, co
         const char* from = text + p->from; const char* to = text + p->to;
         vec2 at = { S.x + place[i], y };
         if (p->to > size || p->from >= p->to || p->kind & BOT) continue;
+        if (S.now_look && S.block && p->kind & BUTTON) continue;            /* её рисует button */
+        if (S.now_look && S.now_look != STRIP && p->kind & PILL)
+            solid(l, snap(at.x - 7 * S.k), S.y0, snap(at.x + wide[i] + 7 * S.k), S.y1 + (S.k < 1.5f ? 1 : S.k), ROUND, ROUND, 4 * S.k, p->kind >> 8, on);
         float spot = p->kind & (DOT | RING) ? 11 * S.k : 0;
         if (p->kind & LINE) line(l, at.x - spot - p->before * S.k / 2 - (p->kind & NICK ? S.names->pad + 1 : 0));
         if (spot > 0) on = lamp(l, at.x - spot + 3 * S.k, p->kind, lamps++);
@@ -786,7 +992,7 @@ static __attribute__((noinline)) void words(list* l, label_args* a, fonts* f, co
             at.y += S.names->y + 2;
             if (who->outline) write(l, f->outline, a->size, &at, fade(0, 1), from, to, a->clip, 0, 1);
             color = fade(who->text, 1);
-        } else {
+        } else if (!(p->kind & FLAT)) {
             vec2 under = { at.x, at.y + 1 };
             write(l, a->font, a->size, &under, fade(0, .6f * on), from, to, a->clip, a->extra1, a->extra2);
         }
@@ -803,10 +1009,30 @@ static __attribute__((noinline)) void words(list* l, label_args* a, fonts* f, co
     }
 }
 
+/* Кнопка рекламы: стоит посередине плашки, а не в строке. */
+static __attribute__((noinline)) void button(list* l, label_args* a, card* c, float x, float own, float drop) {
+    const record* r = c->row[0];
+    if (!r || c->knob[0] <= 0) return;
+    for (u32 i = 0; i < r->count && i < PIECES; i++) {
+        const piece* p = &r->piece[i];
+        if (!(p->kind & BUTTON) || p->to > r->size) continue;
+        float middle = (S.top + S.bottom) / 2, half = px(S.k, 15), room = (S.bottom - S.top) / 2 - 5 * S.k;
+        if (half > room) half = room;
+        half = snap(half);
+        if (S.now_look == WINDOW) {
+            u32 rgb = r->hot ? mix(p->kind >> 8, r->skin[0], .22f) : p->kind >> 8;
+            solid(l, x + c->knob[0], snap(middle - half), x + c->knob[1], snap(middle + half), ROUND, ROUND, 7 * S.k, rgb, 1);
+        }
+        vec2 at = { x + c->knob[2], (float)(int)(snap(middle - own / 2) + drop + .001f) };
+        write(l, a->font, a->size, &at, fade(p->color, 1), c->text[0] + p->from, c->text[0] + p->to, a->clip, a->extra1, a->extra2);
+    }
+}
+
 EXPORT void label(list* l, label_args* a, fonts* f) {
     record* r = S.now;
     if (!r || !ours(a->from, (u32)(a->to - a->from))) { S.old_label(l, a, f); return; }
     S.now = 0;
+    S.now_look = look_of(r);
     const char* text = a->from;
     u32 size = (u32)(a->to - text);
     a->to = a->from;                               /* чату дописывать нечего, разве что последнюю часть */
@@ -820,5 +1046,6 @@ EXPORT void label(list* l, label_args* a, fonts* f) {
         S.y0 = y; S.y1 = y + own;
         words(l, a, f, c->row[i], c->text[i], c->row[i]->size, c->at[i], c->size[i], (float)(int)(y + drop + .001f), 0);
     }
+    if (S.now_look) button(l, a, c, S.x, own, drop);
     S.block = 0;
 }

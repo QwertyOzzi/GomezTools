@@ -289,7 +289,7 @@ local function drawLook()
     local glow = moved['Свечение'] or config.glow
     ui.gap(16)
     if hud.missing.ArzBridge then
-        ui.card('Нет библиотеки ArzBridge.lua, часть настроек не дойдёт до экрана. Положи файл в moonloader\\GomezTools\\hud\\lib и перезапусти скрипт.', 'err')
+        ui.card('Потерялся файл hud\\arz\\ArzBridge.lua, часть настроек не дойдёт до экрана. Поставь GomezTools заново.', 'err')
     end
     local problem = STATE[state.state]
     if problem then ui.card(problem[1], problem[2]) end

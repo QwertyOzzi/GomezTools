@@ -41,7 +41,8 @@ local function drawLook()
         local picked = ui.swatches('Цвет акцента', theme.current.name, theme.ACCENTS, config.accent)
         if picked then config.accent = picked; G.store.save() end
     end
-    ui.slide('Размер меню и окон', 'Меню, остров OBS, баннер. Применится, когда отпустишь ползунок', config, 'scale', 70, 160, 5, '%d%%')
+    ui.slide('Размер меню', 'Вместе с текстом. Тащи ползунок: покажу, каким оно станет', config, 'menu', 70, 200, 5, '%d%%')
+    ui.slide('Размер окон поверх игры', 'Остров OBS, баннер, уведомления. Тоже с примеркой', config, 'scale', 70, 160, 5, '%d%%')
     ui.bool('Анимации меню', 'Плавные вкладки, страницы и прокрутка. Рисует их сам скрипт, браузер игры (CEF) не нагружается', config, 'motion')
     ui.choice('Размытие игры за меню', G.blur.why and 'Не вышло: ' .. G.blur.why or 'Пока меню открыто. Делает видеокарта, браузер игры не нагружается', G.blur.LEVELS, config, 'blur')
     ui.choice('Снег', 'Сугроб на верхнем краю меню: катай комки, ставь снеговика, кидайся. «Зимой» это с декабря по февраль', SNOW, config, 'snow')
@@ -67,9 +68,24 @@ local function drawChat()
         local why = G.plates.why()
         if why then ui.note(why, 'warn') end
         ui.gap(4)
+    elseif config.platesFell then
+        ui.note('Я выключил их сам: игра два раза подряд оборвалась сразу после них', 'warn')
     end
     ui.bool('Блок при входе', 'Одно сообщение после авторизации: что запустилось и как открыть меню. Если что-то не запустилось, придёт в любом случае', config, 'greeting')
     if ui.action('Как он выглядит', 'Напишет его в чат прямо сейчас', 'Показать') then G.hello.show() end
+end
+
+local ADVERT = { { 'window', 'Цветная' }, { 'ticket', 'Билет' }, { 'strip', 'Одна строка' } }
+
+local function drawAdverts()
+    ui.section('Реклама Аризоны при входе')
+    ui.bool('Плашкой в чат', 'Окно с рекламой не выскакивает, вместо него плашка в чате. Открой чат и нажми на неё, чтобы посмотреть само окно', config, 'adverts')
+    if not config.adverts then return end
+    ui.choice('Вид плашки', 'Название, срок, призы и цвет берутся из самой рекламы', ADVERT, config, 'advertStyle')
+    if ui.action('Как она выглядит', 'Напишет образец в чат', 'Показать') then
+        if not G.advert.sample() then G.chat.warn((G.plates.why() or 'Плашек в чате сейчас нет') .. '. Пока их нет, реклама остаётся окном.') end
+    end
+    if not config.plates then ui.note('Плашки в чате выключены, поэтому реклама пока открывается окном', 'warn') end
 end
 
 local function drawKeys()
@@ -385,7 +401,7 @@ local function drawGuard()
 end
 
 general.pages = {
-    { id = 'main',   title = 'Настройки',  draw = function() drawBlocks() drawLook() drawChat() end },
+    { id = 'main',   title = 'Настройки',  draw = function() drawBlocks() drawLook() drawChat() drawAdverts() end },
     { id = 'keys',   title = 'Клавиши',    draw = function() drawKeys() drawCommand() end },
     { id = 'update', title = 'Обновление', draw = drawUpdate },
     { id = 'guard',  title = 'Сторож',     draw = drawGuard },
