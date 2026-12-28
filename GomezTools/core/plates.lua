@@ -394,7 +394,7 @@ end
 ------------------------------------------------------------------------ реклама
 
 -- Реклама Аризоны вместо окна (core\advert.lua). У неё свой вид, чтобы не путать её с сообщениями GomezTools.
--- ad: { title, time, items = { ... }, button, color }, всё это берётся из самого окна. style: 'window', 'ticket'
+-- ad: { title, time, items = { ... }, color }, всё это берётся из самого окна. style: 'window', 'ticket'
 -- или 'strip'. Вернёт список разметок: по ним видно, где плашка сейчас стоит и что на неё навели мышь.
 local WINDOW, TICKET, STRIP = 1, 2, 3
 local STYLE = { window = WINDOW, ticket = TICKET, strip = STRIP }
@@ -420,7 +420,6 @@ function plates.advert(ad, style)
     if look == STRIP then
         rows[1] = { part('РЕКЛАМА', 0xFFFFFF, 0, PILL + FLAT, RED), part(ad.title, bright, 20) }
         if ad.time then table.insert(rows[1], part(ad.time, 0xC9DBEA, 10)) end
-        table.insert(rows[1], part(ad.short or 'Открыть', 0x11151F, 24, BUTTON + FLAT, 0xFFFFFF))
     else
         local flat = look == TICKET and FLAT or 0
         local ink, soft, dot = bright, 0xC9DBEA, theme.mix(skin[2], 'white', 0.35)
@@ -429,7 +428,6 @@ function plates.advert(ad, style)
         if ad.time then
             table.insert(rows[1], look == TICKET and part(ad.time, 0xA3200F, 10, FLAT) or part(ad.time, 0xFFFFFF, 17, PILL + FLAT, RED))
         end
-        table.insert(rows[1], part(ad.button or 'Открыть', look == TICKET and 0x2A1602 or 0x11151F, 14, BUTTON + FLAT, 0xFFFFFF))
         if ad.items and #ad.items > 0 then
             rows[2] = {}
             for i, item in ipairs(ad.items) do rows[2][i] = part(item, soft, i > 1 and 5 or 0, flat + (i > 1 and DOT or 0), i > 1 and dot or 0) end

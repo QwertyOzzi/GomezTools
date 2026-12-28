@@ -5,6 +5,7 @@
 -- (event.setActiveView), что на ней написано, какие призы. На кнопку и «Закрыть» страница отвечает серверу пакетом
 -- 220/18, а он в ответ убирает её: event.setActiveView [null]. Мы придерживаем пакеты, сами отвечаем «закрыть» и
 -- помним их, чтобы по клику показать окно ещё раз. Те же пакеты приносят и настоящие награды: их не трогаем, см. isAdvert.
+-- На сервере окно уже закрыто, и его кнопка там ничего не сделает. Поэтому на плашке её нет, а в окне она просто «Закрыть».
 -- Рисует плашку core\gomez_plate.c, что на ней написано, решает plates.advert.
 local G = ...
 local U, win, account, plates, theme = G.util, G.win, G.account, G.plates, G.theme
@@ -25,6 +26,7 @@ local TITLE  = 34   -- знаков на плашке
 -- Что происходило с рекламой, для отчёта автору: она каждый день другая, на стенде всего не увидишь.
 A.log = {}
 local function note(text)
+    U.log('реклама: ' .. text)
     A.log[#A.log + 1] = os.date('%H:%M:%S ') .. text
     if #A.log > 30 then table.remove(A.log, 1) end
 end
@@ -170,7 +172,7 @@ local function describe(data, rewards)
     end
     local title = U.cut(((clean(above, TITLE) or '') .. ' ' .. clean(data.title, TITLE)):gsub('^ ', ''), TITLE)
     local color = type(data.color) == 'string' and data.color:match('^#?(%x%x%x%x%x%x)')
-    return { title = title, time = time, items = items, button = clean(data.buttonName, 28), color = color and tonumber(color, 16) }
+    return { title = title, time = time, items = items, color = color and tonumber(color, 16) }
 end
 
 ---------------------------------------------------------------------- поймать окно
@@ -179,7 +181,7 @@ end
 -- порядку, на случай, если их придётся вернуть странице. view: страницу попросили показать.
 local caught
 local closing    -- попросили сервер закрыть окно: { item, at, tries }
-local play       -- окно открыли кликом по плашке: { item, asked }
+local play       -- окно открыли кликом по плашке: { item }
 local queue = {} -- отдать странице в следующем кадре: прямо из пакета слать другой нельзя
 
 local since -- когда вошёл в мир
@@ -250,7 +252,7 @@ G.events.on(nil, 'onReceivePacket', function(id, bs)
     return false
 end)
 
--- Что страница отвечает серверу. Окно, открытое кликом, на сервере уже закрыто: про него он знать не должен, кроме кнопки.
+-- Что страница отвечает серверу. Окно, открытое кликом, на сервере уже закрыто: про него он знать не должен.
 G.events.on(nil, 'onSendPacket', function(id, bs)
     if id ~= 220 or own or not config.adverts then return end
     local text
@@ -269,10 +271,7 @@ G.events.on(nil, 'onSendPacket', function(id, bs)
     end
     raknetBitStreamResetReadPointer(bs)
     if not play or not text then return end
-    if text == 'rewardBanner.getReward' then
-        note('нажали кнопку')
-        play.asked = os.clock()
-    elseif text == 'rewardBanner.close' then
+    if text == 'rewardBanner.getReward' or text == 'rewardBanner.close' then
         finish()
         return false
     elseif text == 'onActiveViewChanged|' .. PAGE then
@@ -293,7 +292,7 @@ local function put(item)
     return true
 end
 
--- Показать само окно, каким его прислал сервер. Его кнопка работает как обычно: дальше решает он.
+-- Показать само окно, каким его прислал сервер, только с кнопкой «Закрыть».
 function A.open(item)
     item = item or A.shown[1]
     if not item or item.sample or play then return end
@@ -303,13 +302,16 @@ function A.open(item)
     show { cursorCode(true) }
     for _, code in ipairs(item.codes) do
         -- отсчёт перед кнопкой придуман для входа, здесь ждать нечего
-        if not code:find(CURSOR, 1, true) then show { (code:gsub('("time"%s*:%s*)%d+', '%10', 1)) } end
+        if not code:find(CURSOR, 1, true) then
+            code = code:gsub('("time"%s*:%s*)%d+', '%10', 1)
+            show { (code:gsub('("buttonName"%s*:%s*)"[^"\\]*"', '%1"' .. (valid(code) and 'Закрыть' or U.cp('Закрыть')) .. '"', 1)) }
+        end
     end
 end
 
 -- Образец для меню.
 function A.sample()
-    return put { sample = true, ad = describe({ title = 'WINTER CROWN', endDateText = '18 дней 7 часов', buttonName = 'Приобрести набор' },
+    return put { sample = true, ad = describe({ title = 'WINTER CROWN', endDateText = '18 дней 7 часов' },
         { { title = 'Транспорт', value = 'Zeekr 9X' }, { title = 'AZ-Coins', value = '3490' }, { title = 'Предмет', value = 'Талисман удачи' } }) }
 end
 
@@ -372,7 +374,6 @@ G.events.tick(function(now)
         for _, code in ipairs(list) do toPage(code) end
     end
     if closing then askClose(now) end
-    if play and play.asked and (now - play.asked > ANSWER or sampIsDialogActive()) then finish() end
     local age = caught and now - caught.at or 0
     if caught and not (caught.view and caught.data) then
         if age > HOLD then release() end -- пришло не всё: пусть страница решает сама
