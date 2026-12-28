@@ -12,7 +12,7 @@ local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true,
     speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo, winter или sakura, см. cosmo.lua
     winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} }, -- car, shooting, tested и skip: съёмка машины
     sakura = { power = 'mid', trial = false, proven = '' }, carNotice = true }) -- carNotice: своя плашка о прочности и бензине, иначе старое окно
-local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
+local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон, радар и спидометры' }
 hud.handling = G.load('hud/handling') -- хендлинг игры: сток каждой модели
 hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
@@ -527,7 +527,7 @@ function hud.details() return run.env.HudApi.debug(), run.env.HudApi.status() en
 -- каждый кадр продлевает срок через hud.hold, а закрылась вкладка, и всё само выключается.
 -- Так же держится и открытый чат.
 local held = {}
-function hud.hold(name) held[name] = 10 end -- кадров
+function hud.hold(name) if not G.ui.sift then held[name] = 10 end end -- кадров. Во время поиска страницу не открывали, см. nav.lua
 
 local function showBanner(env) env.HudApi.js(bannerCode(run)) end
 function hud.showBanner()
@@ -710,7 +710,7 @@ end
 hud.tabs = {
     { id = 'hud', title = 'HUD', pages = G.load('hud/page', hud), words = WORDS,
         usage = 'rehud, hud1, hud2, hud3, huds' },
-    { id = 'online', title = 'Онлайн', draw = G.load('hud/online', hud), usage = 'stats, uid',
+    { id = 'online', title = 'Онлайн', about = 'Сколько отыграл сегодня и за месяц, баннер на экране', draw = G.load('hud/online', hud), usage = 'stats, uid',
         words = { stats = hud.sayOnline }, anyWord = function(arg) hud.command('onl', arg) end },
 }
 return hud

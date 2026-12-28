@@ -1,5 +1,5 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Общее меню: шапка с вкладками блоков, внутри вкладки страницы блока.
+-- Общее меню: слева панель с разделами и поиском (nav.lua), справа страница открытого раздела.
 local G = ...
 local U, theme, ui = G.util, G.theme, G.ui
 local raw = require 'mimgui'
@@ -7,12 +7,13 @@ local im, Vec2 = ui.im, raw.ImVec2
 
 local menu = { open = false, page = {} }
 
-local WIDTH, HEIGHT = 900, 700
-local HEADER = 48
+local WIDTH, HEIGHT = 1020, 700
 local LAST = 0x2000000 -- флаг подсказок ImGui: такое окно всегда поверх остальных
 local SHOW, HIDE, TURN = 0.2, 0.13, 0.22 -- сек: меню проявляется, гаснет, сменилась страница
 
 local state = G.store.section('menu', { tab = 'general', x = -1, y = -1 })
+local nav = G.load('core/nav', menu, state)
+menu.nav = nav
 
 ------------------------------------------------------------ открытие и закрытие
 
@@ -22,8 +23,10 @@ function menu.show(target)
         local tab, page = target:match('^([^/]+)/?(.*)$')
         state.tab = tab
         if page ~= '' then menu.page[tab] = page end
+        nav.query = ''
     end
     if not menu.open then
+        nav.query = ''
         local now, part = os.clock(), menu.seen()
         if part == 0 then menu.since = now end -- с этого времени рисуется лого
         menu.open, menu.from = true, now - part * SHOW
@@ -63,6 +66,11 @@ G.hotkeys.add { id = 'menu', title = 'Открыть и закрыть меню'
 -- Esc закрывает меню, а не открывает паузу. Сначала отдаём его полю ввода или списку.
 local escHeld = false
 addEventHandler('onWindowMessage', function(message, key)
+    if message == 0x100 and key == 0x46 and menu.open and isKeyDown(0x11) and not G.hotkeys.capture and not sampIsChatInputActive() then -- Ctrl+F: поиск
+        nav.focus = true
+        consumeWindowMessage(true, false)
+        return
+    end
     if key ~= 27 or (message ~= 0x100 and message ~= 0x101) then return end
     if message == 0x101 then
         if escHeld then
@@ -74,7 +82,7 @@ addEventHandler('onWindowMessage', function(message, key)
     if not menu.open or G.hotkeys.capture or sampIsChatInputActive() or sampIsDialogActive() then return end
     escHeld = true
     consumeWindowMessage(true, false)
-    if ui.popup then ui.closePopup = true elseif not menu.busy then menu.hide() end
+    if ui.popup then ui.closePopup = true elseif nav.query ~= '' then nav.query = '' elseif not menu.busy then menu.hide() end
 end)
 
 --------------------------------------------------------------------- вкладки
@@ -86,55 +94,12 @@ function menu.tabs()
     list = {}
     for _, block in ipairs(G.blocks) do
         for _, tab in ipairs(block.tabs or { block }) do
-            list[#list + 1] = { id = tab.id, title = tab.tabTitle or tab.title, block = block, pages = tab.pages, draw = tab.draw,
+            list[#list + 1] = { id = tab.id, title = tab.title, block = block, power = tab.id == block.id, about = tab.about, pages = tab.pages, draw = tab.draw,
                 words = tab.words, anyWord = tab.anyWord, usage = tab.usage }
         end
     end
-    list[#list + 1] = { id = 'general', title = 'Общее', pages = G.general.pages }
+    list[#list + 1] = { id = 'general', title = 'Настройки тулса', pages = G.general.pages }
     return list
-end
-
-local function drawHeader(x, y, w, list)
-    local S = ui.S
-    local h = HEADER * S
-    local _, th = ui.measure('А')
-    local ty = y + (h - th) / 2
-    local from, to
-
-    local high = 18.7 * S
-    local at = x + 16 * S + G.logo.word(x + 16 * S, y + (h - high) / 2, high, os.clock() - (menu.since or 0)) + 20 * S
-
-    for _, tab in ipairs(list) do
-        local on = tab.id == state.tab
-        if tab.block and tab.block.hideOff and not tab.block.running and not tab.block.broken and not on then goto next end
-        local tw = ui.measure(tab.title)
-        local name = '##tab' .. tab.id
-        local pressed, hovered = ui.zone(name, at - 6 * S, y, tw + 12 * S, h)
-        local off = tab.block and not tab.block.running
-        ui.text(at, ty, tab.title, theme.mix(off and 'text3' or 'text2', 'text', ui.hot(name, on or hovered)))
-        if tab.block and tab.block.broken then
-            ui.list():AddCircleFilled(Vec2(at + tw + 4 * S, ty + 4 * S), 2.5 * S, ui.c('err'), 12)
-        end
-        if on then from, to = at - x, at - x + tw end
-        if pressed then state.tab = tab.id; G.store.save() end
-        at = at + tw + 12 * S
-        ::next::
-    end
-    if from then
-        from, to = ui.travel('##tabs', from, to)
-        ui.list():AddRectFilled(Vec2(x + from, y + h - 2 * S), Vec2(x + to, y + h), ui.c('accent'))
-    end
-
-    local close = 28 * S
-    local cx, cy = x + w - 16 * S - close / 2, y + h / 2
-    local pressed, hovered = ui.zone('##close', cx - close / 2, cy - close / 2, close, close)
-    local hot = ui.hot('##close', hovered)
-    if hot > 0 then ui.box(cx - close / 2, cy - close / 2, close, close, 'surface', hot) end
-    local r, ink = 4.5 * S, theme.mix('text2', 'text', hot)
-    ui.line(cx - r, cy - r, cx + r, cy + r, ink, 1, 1.5 * S)
-    ui.line(cx - r, cy + r, cx + r, cy - r, ink, 1, 1.5 * S)
-    if pressed then menu.hide() end
-    ui.line(x, y + h, x + w, y + h, 'line')
 end
 
 -- Блок не работает: на пустой странице спит бот, а наведёшь на «Включить», он откроет глаза.
@@ -142,7 +107,7 @@ end
 local function drawStopped(block)
     ui.gap(16)
     if block.broken then
-        if ui.card(('Блок «%s» остановлен из-за ошибки, остальные работают. Текст ошибки есть и в moonloader.log.'):format(block.title), 'err', 'Запустить снова') then
+        if ui.card(('Раздел «%s» остановлен из-за ошибки, остальные работают. Текст ошибки есть и в moonloader.log.'):format(block.title), 'err', 'Запустить снова') then
             G.events.toggle(block, true)
         end
         ui.note(U.cut(block.broken, 900), 'text2')
@@ -150,29 +115,19 @@ local function drawStopped(block)
         G.logo.rest(true)
         return
     end
-    local text = ('Блок «%s» выключен.'):format(block.title) .. (block.hideOff and ' Вкладка спрячется, вернуть её можно в «Общем».' or '')
+    local text = ('Раздел «%s» выключен.'):format(block.title)
     local pressed, hovered = ui.card(text, 'text3', 'Включить')
     ui.gap(104)
     G.logo.rest(false, hovered)
     if pressed then G.events.toggle(block, true) end
 end
 
-local function drawPages(tab)
-    local S, pages = ui.S, tab.pages
-    if not pages then return nil end
-    local current, items = nil, {}
-    for i, page in ipairs(pages) do
-        items[i] = { page.id, page.title }
-        if page.id == menu.page[tab.id] then current = page end
-    end
-    current = current or pages[1]
+local function currentPage(tab)
+    if not tab.pages then return end
+    local current
+    for _, page in ipairs(tab.pages) do if page.id == menu.page[tab.id] then current = page end end
+    current = current or tab.pages[1]
     menu.page[tab.id] = current.id
-    if #pages > 1 then
-        local x, y, w = ui.place()
-        local picked = ui.choiceAt('##pages' .. tab.id, x + 16 * S, y + 12 * S, items, current.id, w - 32 * S)
-        ui.finish(x, y, w, 52 * S)
-        if picked then menu.page[tab.id] = picked end
-    end
     return current
 end
 
@@ -192,17 +147,34 @@ local function turn(key, place, whole)
     return part
 end
 
-local function drawBody(list)
+local function drawBody(list, x, y, w)
     local tab, place = nil, 0
     for i, item in ipairs(list) do if item.id == state.tab then tab, place = item, i end end
     if not tab then tab, place = list[#list], #list end
+    nav.prepare(list)
+    raw.SetCursorScreenPos(Vec2(x, y + nav.HEAD * ui.S + 1))
+    if nav.query ~= '' then
+        nav.head(x, y, w, nav.count(), nil, 'Включай прямо отсюда или открой страницу целиком')
+        raw.SetCursorScreenPos(Vec2(x, y + nav.HEAD * ui.S + 1))
+        ui.width = w
+        ui.scroll('##found', 0, function() ui.protect(nil, 'поиск', nav.results) ui.gap(16) end)
+        ui.width = nil
+        return
+    end
+    local current = currentPage(tab)
+    local many = tab.pages and #tab.pages > 1
+    nav.head(x, y, w, tab.title, many and tab.block and tab.block.running and current.title or many and not tab.block and current.title or nil,
+        many and not (tab.block and not tab.block.running) and current.about or tab.about or tab.block and tab.block.about, tab.power and tab.block or nil)
+    raw.SetCursorScreenPos(Vec2(x, y + nav.HEAD * ui.S + 1))
+    ui.width = w
     if tab.block and not tab.block.running then
         turn(tab.id .. ' off', place)
         ui.scroll('##body' .. tab.id, 0, function() drawStopped(tab.block) end)
+        ui.width = nil
         return
     end
     local id = tab.block and tab.id or nil
-    local page = drawPages(tab)
+    local page = current
     local draw = page and page.draw or tab.draw
     local footer = page and page.footer
     if page then for i, one in ipairs(tab.pages) do if one == page then place = place + i / 100 end end end
@@ -223,8 +195,8 @@ local function drawBody(list)
         raw.SetCursorScreenPos(Vec2(x + 16 * ui.S, y + 16 * ui.S))
         ui.width = w - 32 * ui.S
         ui.protect(id, 'меню', footer)
-        ui.width = nil
     end
+    ui.width = nil
     im.PopStyleVar(1)
     theme.alpha = before
 end
@@ -238,16 +210,15 @@ local TOASTS = { { 'OBS: запись пошла', 'ok' }, { 'Бензина м�
 local look = {} -- what: menu или scale, percent, y и h ползунка
 
 function menu.sample() -- все буквы примерки, для неё собирается свой крупный шрифт
-    local text = {}
-    for _, tab in ipairs(menu.tabs()) do text[#text + 1] = tab.title end
+    local text = { 'Настройки Вид меню Таким будет текст' }
     for _, list in ipairs { ROWS, TOASTS } do for _, row in ipairs(list) do text[#text + 1] = row[1] text[#text + 1] = row[2] end end
     return table.concat(text, ' ')
 end
 
 local function lookMenu(x, y, w, list)
     local S = ui.S
-    ui.protect(nil, 'примерка', drawHeader, x, y, w, list)
-    raw.SetCursorScreenPos(Vec2(x + ui.PAD * S, y + HEADER * S + 8 * S))
+    ui.protect(nil, 'примерка', nav.head, x, y, w, 'Настройки', 'Вид меню', 'Таким будет текст')
+    raw.SetCursorScreenPos(Vec2(x + ui.PAD * S, y + nav.HEAD * S + 8 * S))
     ui.width = w - 2 * ui.PAD * S
     for i, row in ipairs(ROWS) do
         ui.row(row[1], row[2], 32 * S, 18 * S, function(at, top) ui.switchAt('##look' .. i, at, top, row[3]) end)
@@ -270,7 +241,7 @@ local function lookToasts(x, y, w)
 end
 
 local LOOKS = {
-    ['##Размер менюmenu'] = { set = 'menu', key = 'menu', height = 48 + 8 + 2 * 54 + 6 },
+    ['##Размер менюmenu'] = { set = 'menu', key = 'menu', height = 62 + 8 + 2 * 54 + 6 },
     ['##Размер окон поверх игрыscale'] = { set = 'over', key = 'scale', height = 2 * 42 + 14 },
 }
 
@@ -346,9 +317,8 @@ local function drawWindow()
     local list = menu.tabs()
     local p = raw.GetWindowPos()
     ui.protect(nil, 'снег', G.snow.block)
-    ui.protect(nil, 'шапка меню', drawHeader, p.x, p.y, w, list)
-    raw.SetCursorScreenPos(Vec2(p.x, p.y + HEADER * S + 1))
-    ui.protect(nil, 'окно меню', drawBody, list)
+    ui.protect(nil, 'панель меню', nav.side, p.x, p.y, h, list)
+    ui.protect(nil, 'окно меню', drawBody, list, p.x + nav.WIDE * S, p.y, w - nav.WIDE * S)
     menu.busy = raw.GetIO().WantTextInput or ui.popup -- Esc сначала для них
 
     if part == 1 and not menu.moving then

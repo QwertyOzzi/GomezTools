@@ -28,7 +28,7 @@ local function titleOf(id)
     return block and block.title or 'Общая часть'
 end
 
--- В журнал и в список на вкладке «Общее».
+-- В журнал и в список на странице «О проекте».
 local function note(id, place, reason)
     reason = tostring(reason)
     U.log(('[%s] %s: %s'):format(id or 'core', place, reason))
@@ -51,10 +51,10 @@ function E.fail(id, place, reason)
     -- при входе об этом скажет или только что сказало сообщение GomezTools
     if G.hello.pending or block.told and now - block.told < 60 then return end
     if not block.again then
-        G.chat.warn(('Блок «%s» остановлен из-за ошибки{FFFFFF}, остальное работает. Включить снова: /gomez, вкладка «Общее».')
+        G.chat.warn(('Блок «%s» остановлен из-за ошибки{FFFFFF}, остальное работает. Включить снова: /gomez, выключатель вверху раздела.')
             :format(titleOf(id)))
     elseif #falls == 1 then
-        G.chat.warn(('Блок «%s» споткнулся об ошибку{FFFFFF}, сейчас запущу его снова. Текст ошибки: /gomez, вкладка «Общее».')
+        G.chat.warn(('Блок «%s» споткнулся об ошибку{FFFFFF}, сейчас запущу его снова. Текст ошибки: /gomez, «Настройки тулса», «О проекте».')
             :format(titleOf(id)))
     end
 end

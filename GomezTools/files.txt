@@ -1,4 +1,4 @@
-# 1.16.2
+# 1.17
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -21,11 +21,13 @@ GomezTools/core/gomez_plate.c
 GomezTools/core/guard.lua
 GomezTools/core/hello.lua
 GomezTools/core/hotkeys.lua
+GomezTools/core/icons.lua
 GomezTools/core/legacy.lua
 GomezTools/core/lines.lua
 GomezTools/core/logo.lua
 GomezTools/core/menu.lua
 GomezTools/core/native.lua
+GomezTools/core/nav.lua
 GomezTools/core/net.lua
 GomezTools/core/overlay.lua
 GomezTools/core/plates.lua

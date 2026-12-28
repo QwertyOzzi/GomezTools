@@ -316,9 +316,9 @@ end)
 
 return {
     pages = {
-        { id = 'plan',  title = 'Собеседование', draw = drawPlan },
-        { id = 'binds', title = 'Бинды',         draw = drawBinds },
-        { id = 'vk',    title = 'ВК и КФ',       draw = drawVk },
-        { id = 'more',  title = 'Настройки',     draw = drawSettings },
+        { id = 'plan',  title = 'Собеседование', about = 'Когда и что писать в гос. волну', draw = drawPlan },
+        { id = 'binds', title = 'Бинды', about = 'Свои тексты на кнопки',         draw = drawBinds },
+        { id = 'vk',    title = 'ВК и КФ', about = 'Забивы из беседы ВК',       draw = drawVk },
+        { id = 'more',  title = 'Настройки', about = 'Проверка времени, пробный запуск',     draw = drawSettings },
     },
 }

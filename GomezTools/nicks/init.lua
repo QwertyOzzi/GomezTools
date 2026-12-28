@@ -278,7 +278,6 @@ local page = G.load('nicks/page', M)
 
 return {
     title    = 'Плашки ников',
-    tabTitle = 'Плашки',
     about    = 'Цветные плашки на никах прямо в чате Аризоны',
     pages    = { { id = 'main', title = 'Плашки', draw = page, free = true } },
 

@@ -207,7 +207,6 @@ local page = G.load('call/page', call)
 
 return {
     title    = 'Тебя зовут',
-    tabTitle = 'Зовут',
     about    = 'Скажет, когда твоё имя написали в чат, рацию или СМС, даже с ошибкой',
     draw     = page.draw,
     telegram = telegram, -- через него же шлёт итог дня блок «Заработок»

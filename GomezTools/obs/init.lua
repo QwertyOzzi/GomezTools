@@ -161,6 +161,7 @@ return {
     words    = WORDS,
     usage    = 'rec, pause, replay, proof, shot, scene Имя, conn, reconn',
     status   = status,
+    light    = function() return client.ready() and 'on' or client.error ~= '' and 'bad' or 'off', client.ready() and 'подключён' or 'не подключён' end,
     toastPlace = obs.island.toastPlace,
     proof    = obs.proof,  -- доказательства и их картинки нужны и блоку «Жалобы»
     thumbs   = obs.thumbs,

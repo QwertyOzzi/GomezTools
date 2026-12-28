@@ -499,13 +499,14 @@ local function drawJournal()
     local S = ui.S
     ui.gap(16)
     local x, y, w = ui.place()
-    local text = ui.inputAt('##find', x, y, 300 * S, filter.text, { max = 60, hint = 'Ник, предмет или сумма' })
+    local at = x + w - 540 * S -- справа от поиска всё стоит на своих местах, а тянется он сам
+    local text = ui.inputAt('##find', x, y, w - 552 * S, filter.text, { max = 60, hint = 'Ник, предмет или сумма' })
     if text then filter.text, limit = text, PORTION end
     local kinds = { { 'all', 'Все виды' } }
     for _, kind in ipairs(names.KINDS) do if kind[1] ~= 'old' then kinds[#kinds + 1] = { kind[1], kind[2] } end end
-    local picked = ui.selectAt('##kind', x + 312 * S, y, 170 * S, kinds, filter.kind)
+    local picked = ui.selectAt('##kind', at, y, 170 * S, kinds, filter.kind)
     if picked then filter.kind, limit = picked, PORTION end
-    local turned = ui.choiceAt('##way', x + 494 * S, y, WAYS, filter.way)
+    local turned = ui.choiceAt('##way', at + 182 * S, y, WAYS, filter.way)
     if turned then filter.way, limit = turned, PORTION end
     if ui.buttonAt('##csv', x + w - 112 * S, y, 112 * S, 'В Excel') then
         local path, why = M.export(one, (pick(one, math.huge)), os.date('%d.%m.%Y %H-%M'))
@@ -698,7 +699,7 @@ local function drawSettings()
         function(v) return v == 0 and 'Нет' or M.short(v * 1e6) end)
 
     ui.section('Телеграм')
-    ui.bool('Итог дня', M.canReport() and 'В 23:55, а если игра спит или закрыта, то когда вернёшься' or 'Сначала подключи бота во вкладке «Зовут»', cfg, 'report')
+    ui.bool('Итог дня', M.canReport() and 'В 23:55, а если игра спит или закрыта, то когда вернёшься' or 'Сначала подключи бота в разделе «Тебя зовут»', cfg, 'report')
     ui.choice('Вид', cfg.look == 'text' and 'Заголовок и таблица. Подойдёт и старому Телеграму' or 'График по часам и за неделю прямо в сообщении. Телеграм нужен свежий', LOOK, cfg, 'look')
     if cfg.look ~= 'text' then ui.bool('Карточка «Сегодня»', 'Одна на день, приходит без звука и сама обновляется, пока ты в игре. Придёт итог, она удалится', cfg, 'live') end
     if M.canReport() and chosen() and ui.action('Посмотреть сейчас', M.card.said or 'Пришлёт сегодняшний день, как он есть', 'Прислать') then M.card.now(chosen()) end
@@ -731,8 +732,8 @@ local function drawSettings()
 end
 
 return {
-    { id = 'summary',  title = 'Сводка',    draw = drawSummary },
-    { id = 'journal',  title = 'Журнал',    draw = drawJournal },
-    { id = 'accounts', title = 'Аккаунты',  draw = drawAccounts },
-    { id = 'settings', title = 'Настройки', draw = drawSettings },
+    { id = 'summary',  title = 'Сводка', about = 'Сколько пришло и ушло за день, неделю и месяц',    draw = drawSummary },
+    { id = 'journal',  title = 'Журнал', about = 'Каждая перемена денег и за что она',    draw = drawJournal },
+    { id = 'accounts', title = 'Аккаунты', about = 'Деньги на всех твоих аккаунтах',  draw = drawAccounts },
+    { id = 'settings', title = 'Настройки', about = 'Что считать и что хранить', draw = drawSettings },
 }

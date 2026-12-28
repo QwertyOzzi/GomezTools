@@ -334,7 +334,6 @@ return {
     title    = 'Жалобы',
     about    = 'Жалоба на форум прямо из игры: пишешь здесь, отправляет твой браузер',
     pages    = page.pages,
-    hideOff  = true, -- выключили рубильником: вкладки в шапке нет
     usage    = 'ID или ник, потом что случилось',
     anyWord  = function(text)
         local who, what = text:match('^(%S+)%s*(.-)$')

@@ -1,5 +1,5 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Вкладка «Общее»: какие блоки включены, вид, горячие клавиши, обновление, сторож, состояние проекта.
+-- Раздел «Настройки тулса»: вид меню, чат и реклама, горячие клавиши, обновление, сторож, состояние проекта.
 local G = ...
 local U, ui, theme = G.util, G.ui, G.theme
 local raw = require 'mimgui'
@@ -8,30 +8,19 @@ local Vec2 = raw.ImVec2
 local general = {}
 local config = theme.config
 
-local function drawBlocks()
-    ui.section('Блоки')
-    for _, block in ipairs(G.blocks) do
-        local hint, color = block.about, nil
-        if block.broken then
-            hint, color = 'Остановлен из-за ошибки. Выключи и включи, чтобы попробовать снова.', 'err'
-        end
-        ui.row(block.title, hint, 32 * ui.S, 18 * ui.S, function(x, y)
-            if ui.switchAt('##block' .. block.id, x, y, block.running == true) then
-                G.events.toggle(block, not block.running)
-            end
-        end, color)
-    end
-    for _, item in ipairs(G.problems) do
-        ui.row(item.id, U.cut(item.text, 300), 0, 0, nil, 'err')
-    end
+-- Блоки, которые не загрузились вовсе: в панели слева их нет, поэтому говорим о них здесь.
+local function drawProblems()
+    if #G.problems == 0 then return end
+    ui.section('Не загрузилось')
+    for _, item in ipairs(G.problems) do ui.row(item.id, U.cut(item.text, 300), 0, 0, nil, 'err') end
 end
 
 local SNOW = { { 'off', 'Выкл' }, { 'winter', 'Зимой' }, { 'always', 'Всегда' } }
 
 local function drawLook()
-    ui.section('Вид')
+    ui.gap(6)
     local follow = config.accent == 'hud'
-    ui.row('Цвет как в HUD', 'Тот же, что выбран на вкладке HUD', 32 * ui.S, 18 * ui.S, function(x, y)
+    ui.row('Цвет как в HUD', 'Тот же, что выбран в разделе HUD', 32 * ui.S, 18 * ui.S, function(x, y)
         if ui.switchAt('##follow', x, y, follow) then
             config.accent = follow and theme.current.id or 'hud'
             G.store.save()
@@ -53,7 +42,7 @@ local SAMPLES = { { 'info', 'Просто сообщение' }, { 'ok', 'Вкл
 
 local function drawChat()
     ui.section('Сообщения в чате')
-    ui.bool('Плашками', 'Всё, что пишет GomezTools, лежит в чате на своей плашке, цвет говорит, что случилось', config, 'plates')
+    ui.bool('Сообщения плашками', 'Всё, что пишет GomezTools, лежит в чате на своей плашке, цвет говорит, что случилось', config, 'plates')
     if config.plates then
         local S = ui.S
         ui.gap(6)
@@ -72,20 +61,20 @@ local function drawChat()
         ui.note('Я выключил их сам: игра два раза подряд оборвалась сразу после них', 'warn')
     end
     ui.bool('Блок при входе', 'Одно сообщение после авторизации: что запустилось и как открыть меню. Если что-то не запустилось, придёт в любом случае', config, 'greeting')
-    if ui.action('Как он выглядит', 'Напишет его в чат прямо сейчас', 'Показать') then G.hello.show() end
+    if ui.action('Как выглядит блок', 'Напишет его в чат прямо сейчас', 'Показать') then G.hello.show() end
 end
 
 local ADVERT = { { 'window', 'Цветная' }, { 'ticket', 'Билет' }, { 'strip', 'Одна строка' } }
 
 local function drawAdverts()
     ui.section('Реклама Аризоны при входе')
-    ui.bool('Плашкой в чат', 'Окно с рекламой не выскакивает, вместо него плашка в чате. Открой чат и нажми на неё, чтобы посмотреть само окно', config, 'adverts')
+    ui.bool('Реклама плашкой в чат', 'Окно с рекламой не выскакивает, вместо него плашка в чате. Открой чат и нажми на неё, чтобы посмотреть само окно', config, 'adverts')
     if not config.adverts then return end
-    ui.choice('Вид плашки', 'Название, срок, призы и цвет берутся из самой рекламы', ADVERT, config, 'advertStyle')
-    if ui.action('Как она выглядит', 'Напишет образец в чат', 'Показать') then
+    ui.choice('Вид рекламы', 'Название, срок, призы и цвет берутся из самой рекламы', ADVERT, config, 'advertStyle')
+    if ui.action('Как выглядит реклама', 'Напишет образец в чат', 'Показать') then
         if not G.advert.sample() then G.chat.warn((G.plates.why() or 'Плашек в чате сейчас нет') .. '. Пока их нет, реклама остаётся окном.') end
     end
-    ui.note('Бывает, что в рекламе подарок. Чтобы забрать его, выключи «Плашкой в чат» и перезайди: окно откроется как обычно')
+    ui.note('Бывает, что в рекламе подарок. Чтобы забрать его, выключи «Реклама плашкой в чат» и перезайди: окно откроется как обычно')
     if not config.plates then ui.note('Плашки в чате выключены, поэтому реклама пока открывается окном', 'warn') end
 end
 
@@ -251,7 +240,7 @@ end
 local lookedAt = -100
 local function drawUpdate()
     local S, updater, now = ui.S, G.updater, os.clock()
-    if now - lookedAt > 3 and not updater.step and not updater.waiting then updater.look() updater.refresh() updater.opened() lookedAt = now end -- страница открыта: смотрим чаще
+    if not ui.sift and now - lookedAt > 3 and not updater.step and not updater.waiting then updater.look() updater.refresh() updater.opened() lookedAt = now end -- страница открыта: смотрим чаще
     ui.gap(12)
     if updater.step then
         local x, y, w = ui.place()
@@ -402,11 +391,12 @@ local function drawGuard()
 end
 
 general.pages = {
-    { id = 'main',   title = 'Настройки',  draw = function() drawBlocks() drawLook() drawChat() drawAdverts() end },
-    { id = 'keys',   title = 'Клавиши',    draw = function() drawKeys() drawCommand() end },
-    { id = 'update', title = 'Обновление', draw = drawUpdate },
-    { id = 'guard',  title = 'Сторож',     draw = drawGuard },
-    { id = 'about',  title = 'О проекте',  draw = function() drawState() drawNews() drawAbout() end },
+    { id = 'look',   title = 'Вид меню',       about = 'Цвет, размер, анимации, снег и размытие', draw = drawLook },
+    { id = 'chat',   title = 'Чат и реклама',  about = 'Как тулс пишет в чат и что делать с рекламой при входе', draw = function() drawChat() drawAdverts() end },
+    { id = 'keys',   title = 'Клавиши',        about = 'Все горячие клавиши в одном месте и команда /gomez', draw = function() drawKeys() drawCommand() end },
+    { id = 'update', title = 'Обновление',     about = 'Новая версия с GitHub или из «Загрузок», возврат к прошлой', draw = drawUpdate },
+    { id = 'guard',  title = 'Сторож папки',   about = 'Следит за чужими скриптами в папке moonloader', draw = drawGuard },
+    { id = 'about',  title = 'О проекте',      about = 'Аккаунт, отчёт об ошибке, что нового и лицензия', draw = function() drawProblems() drawState() drawNews() drawAbout() end },
 }
 
 return general

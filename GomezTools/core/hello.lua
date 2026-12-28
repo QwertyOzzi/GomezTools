@@ -70,7 +70,7 @@ local function menuParts(broken)
     if not G.command.taken then parts[2] = { text = '/' .. G.command.NAME, tone = 'accent' } end
     if key and parts[2] then parts[3] = { text = ' или ', tone = 'dim' } end
     if key then parts[#parts + 1] = { text = key, tone = 'accent' } end
-    if broken then parts[#parts + 1] = { text = ', текст ошибки на вкладке «Общее»', tone = 'dim' } end
+    if broken then parts[#parts + 1] = { text = ', текст ошибки в «Настройках тулса», «О проекте»', tone = 'dim' } end
     return parts
 end
 

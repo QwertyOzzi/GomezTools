@@ -70,6 +70,9 @@ local function unwind(depth)
     end
 end
 
+function ui.depth() return #opened end
+ui.unwind = unwind
+
 -- Рисование блока. Что бы внутри ни случилось, окно останется целым.
 function ui.protect(id, place, fn, ...)
     local depth, width = #opened, ui.width
@@ -345,7 +348,7 @@ function ui.line(x1, y1, x2, y2, color, alpha, thickness)
 end
 
 -- Движение меню. Все значения плавно идут к цели, как transition в CSS, и считаются только для того,
--- что сейчас на экране. Рисует это ImGui, браузер игры не участвует. Выключается в «Общем».
+-- что сейчас на экране. Рисует это ImGui, браузер игры не участвует. Выключается в «Виде меню».
 local values, seen = {}, {}
 local frame, delta, softs = 0, 0, {}
 function ui.lively() return theme.config.motion end
@@ -757,8 +760,21 @@ end
 
 -- Строка настройки: подпись слева, под ней пояснение, справа элемент шириной controlW.
 -- control(x, y, w) рисует элемент, y уже выровнен по середине.
+-- ui.sift: идёт поиск, на экран попадают только подходящие строки, см. nav.lua. ui.mark: строку открыли из поиска.
+local section
 function ui.row(label, hint, controlW, controlH, control, labelColor, hintColor)
-    local S = ui.S
+    local S, sift = ui.S, ui.sift
+    if sift then
+        if not sift.wants(label, hint, section) then return end
+        ui.sift = nil
+        sift.enter(label)
+        ui.marked = sift.words
+        ui.row(label, hint, controlW, controlH, control, labelColor, hintColor)
+        ui.marked = nil
+        sift.leave(label)
+        ui.sift = sift
+        return
+    end
     local x, y, w = place()
     local room = w - (controlW > 0 and controlW + 16 * S or 0)
     local _, lineH = ui.measure('А')
@@ -766,9 +782,19 @@ function ui.row(label, hint, controlW, controlH, control, labelColor, hintColor)
     if hint and hint ~= '' then local _, hh = ui.measure(hint, 'small', room); hintH = hh end
     local textH = lineH + hintH
     local h = max(44 * S, textH + 14 * S, controlH + 12 * S)
+    local mark = ui.mark
+    if mark and mark.label == label then
+        if mark.fresh then
+            mark.fresh, mark.at = nil, os.clock()
+            raw.SetScrollFromPosY(y + h / 2 - raw.GetWindowPos().y, 0.3)
+        end
+        local left = 1 - (os.clock() - mark.at) / 1.8
+        if left <= 0 then ui.mark = nil else ui.box(x - 8 * S, y + 1, w + 16 * S, h - 1, 'accent', 0.16 * min(left * 2, 1), 5) end
+    end
     if raw.IsRectVisibleVec2(Vec2(x, y), Vec2(x + w, y + h)) then
-        ui.line(x, y, x + w, y, 'line')
+        if raw.GetCursorPosY() > 20 * S then ui.line(x, y, x + w, y, 'line') end -- у первой строки линия уже есть, под шапкой
         local top = y + (h - textH) / 2
+        if ui.marked then ui.glow(x, top, lineH, label, ui.marked) end
         ui.text(x, top, label, labelColor or 'text', nil, dim())
         if hintH > 0 then ui.text(x, top + lineH, hint, hintColor or 'text2', 'small', dim(), room) end
     end
@@ -776,7 +802,22 @@ function ui.row(label, hint, controlW, controlH, control, labelColor, hintColor)
     finish(x, y, w, h)
 end
 
+-- Подсветить в подписи то, что искали.
+function ui.glow(x, y, h, label, words)
+    local low = U.lower(label):gsub('ё', 'е')
+    for _, one in ipairs(words) do
+        for _, word in ipairs(one) do
+            local from, to = low:find(word, 1, true)
+            if from then
+                ui.box(x + ui.measure(label:sub(1, from - 1)) - 1.5 * ui.S, y, ui.measure(label:sub(from, to)) + 3 * ui.S, h, 'accent', 0.2, 3)
+                break
+            end
+        end
+    end
+end
+
 function ui.section(title)
+    section = title
     local S = ui.S
     local x, y, w = place()
     ui.text(x, y + 16 * S, title, 'text2', 'caption')
@@ -916,6 +957,7 @@ end
 
 -- Строка с кнопкой справа.
 function ui.action(label, hint, button, kind)
+    if ui.sift and kind == 'danger' then return end -- из поиска такое не нажимают: там не видно, к чему оно относится
     local result = false
     local w = ui.measure(button) + 24 * ui.S
     ui.row(label, hint, w, HEIGHT * ui.S, function(x, y)
@@ -1030,6 +1072,7 @@ local scaled = {} -- область -> размер, при котором её 
 ui.PAD = 16
 ui.shift = 0 -- новая страница подъезжает сбоку, см. menu.lua
 function ui.scroll(id, bottom, fn, height)
+    if ui.sift then return fn() end
     local S, before, shift = ui.S, ui.width, ui.shift
     local x, y = place()
     local flags = raw.WindowFlags.AlwaysUseWindowPadding

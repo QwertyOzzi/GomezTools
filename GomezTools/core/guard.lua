@@ -197,7 +197,7 @@ local function say(fresh, changed)
         local parts = {}
         if #fresh > 0 then parts[1] = 'новых ' .. #fresh end
         if #changed > 0 then parts[#parts + 1] = 'изменилось ' .. #changed end
-        text = 'Файлы скриптов: ' .. table.concat(parts, ', ') .. '. Посмотри /gomez, «Общее», «Сторож»'
+        text = 'Файлы скриптов: ' .. table.concat(parts, ', ') .. '. Посмотри /gomez, «Настройки тулса», «Сторож папки»'
     end
     G.toast.show(text, 'warn', 7)
 end

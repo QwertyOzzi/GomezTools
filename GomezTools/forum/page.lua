@@ -109,7 +109,7 @@ local function drawForm()
     end)
 
     local proof = proofs()
-    if proof then proof.seenAt = os.clock() end -- список доказательств читается, пока его кто-то смотрит
+    if proof and not ui.sift then proof.seenAt = os.clock() end -- список доказательств читается, пока его кто-то смотрит
     label('Доказательство')
     control(28, function(x, y, w)
         local items, there = { { '', 'Без него, всё впишу сам' } }, d.proof == nil
@@ -459,7 +459,7 @@ local adding = ''
 local function drawSetup()
     local S = ui.S
     ui.gap(4)
-    ui.row('Рубильник', 'Выключишь, и жалоб в GomezTools не будет: ни вкладки, ни кнопок, ни связи с браузером. Вернуть: «Общее», «Блоки»', 32 * S, 18 * S, function(x, y)
+    ui.row('Рубильник', 'Выключишь, и жалоб в GomezTools не будет: ни кнопок, ни связи с браузером. Вернуть можно здесь же, выключателем сверху', 32 * S, 18 * S, function(x, y)
         if ui.switchAt('##forumoff', x, y, true) then G.events.toggle(G.byId.forum, false) end
     end)
     ui.gap(4)
@@ -583,10 +583,10 @@ local function drawTemplates()
 end
 
 page.pages = {
-    { id = 'new',       title = 'Новая',     draw = drawNew, footer = drawSend },
-    { id = 'queue',     title = 'Очередь',   draw = drawQueue },
-    { id = 'templates', title = 'Шаблоны',   draw = drawTemplates },
-    { id = 'setup',     title = 'Настройки', draw = drawSetup },
+    { id = 'new',       title = 'Новая', about = 'Напиши жалобу, отправит её твой браузер',     draw = drawNew, footer = drawSend },
+    { id = 'queue',     title = 'Очередь', about = 'Что ждёт отправки и что уже ушло',   draw = drawQueue },
+    { id = 'templates', title = 'Шаблоны', about = 'Заготовки, чтобы не писать одно и то же',   draw = drawTemplates },
+    { id = 'setup',     title = 'Настройки', about = 'Раздел форума и связь с браузером', draw = drawSetup },
 }
 
 return page

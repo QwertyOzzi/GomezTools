@@ -285,7 +285,7 @@ local function drawCam()
         ui.gap(8)
         ui.note('Пока открыта эта страница, плашка видна на экране, её можно перетащить мышкой.')
     end)
-    island.previewTill = os.clock() + 0.3
+    if not ui.sift then island.previewTill = os.clock() + 0.3 end
 end
 
 ------------------------------------------------------------------ автоматика
@@ -370,7 +370,7 @@ end
 
 local function drawMedia()
     local S = ui.S
-    media.seenAt = os.clock()
+    if not ui.sift then media.seenAt = os.clock() end
     media.refresh()
     local wx, wy, ww = ui.place()
     local x, y, w = wx + 16 * S, wy + 4 * S, ww - 32 * S
@@ -534,7 +534,7 @@ end
 
 local function drawProof()
     local S, set = ui.S, cfg.proof
-    proof.seenAt = os.clock()
+    if not ui.sift then proof.seenAt = os.clock() end
     local video, videoText = 'ok', proof.seconds and proof.seconds .. ' с' or ''
     if not set.video then video, videoText = 'text3', 'не берём'
     elseif not client.ready() then video, videoText = 'warn', 'OBS не подключён'
@@ -555,7 +555,7 @@ local function drawProof()
     if ui.buttonAt('##proofnow', x + w - bw - 16 * S, y + 14 * S, bw, 'Сохранить сейчас', 'main') then proof.make() end
     local key = G.hotkeys.text('obs_proof')
     local kw = ui.measure(key, 'mono')
-    ui.text(x + w - 16 * S - bw / 2 - kw / 2, y + 55 * S, key, 'text2', 'mono')
+    ui.text(x + w - 28 * S - bw - kw, y + 20 * S, key, 'text2', 'mono')
     ui.finish(x, y, w, h)
     if video == 'warn' and client.ready() then
         ui.gap(8)
@@ -628,13 +628,13 @@ end
 
 return {
     pages = {
-        { id = 'control', title = 'Управление',  draw = drawControl },
-        { id = 'link',    title = 'Подключение', draw = drawLink },
-        { id = 'view',    title = 'Остров',      draw = drawIsland },
-        { id = 'cam',     title = 'Боди-камера', draw = drawCam },
-        { id = 'auto',    title = 'Автоматика',  draw = drawAuto },
-        { id = 'proof',   title = 'Доказательства', draw = drawProof },
-        { id = 'media',   title = 'Медиатека',   draw = drawMedia, free = true },
-        { id = 'log',     title = 'Журнал',      draw = drawLog },
+        { id = 'control', title = 'Управление', about = 'Запись, стрим и повтор прямо из игры',  draw = drawControl },
+        { id = 'link',    title = 'Подключение', about = 'Адрес, пароль и источники звука', draw = drawLink },
+        { id = 'view',    title = 'Остров', about = 'Полоска с записью поверх игры',      draw = drawIsland },
+        { id = 'cam',     title = 'Боди-камера', about = 'Рамка с ником, временем и сервером', draw = drawCam },
+        { id = 'auto',    title = 'Автоматика', about = 'Что включать и сохранять самому',  draw = drawAuto },
+        { id = 'proof',   title = 'Доказательства', about = 'Повтор, /time и скрин одной кнопкой', draw = drawProof },
+        { id = 'media',   title = 'Медиатека', about = 'Записи и скриншоты, не выходя из игры',   draw = drawMedia, free = true },
+        { id = 'log',     title = 'Журнал', about = 'Что происходило с OBS',      draw = drawLog },
     },
 }

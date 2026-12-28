@@ -573,7 +573,7 @@ if note then
             G.store.save()
             started.text = started.text .. '. Прямо в игре перезапуститься не вышло, поэтому дальше новая версия будет включаться после перезахода'
         else
-            started.text = started.text .. '. Что нового: /gomez, «Общее», «О проекте».'
+            started.text = started.text .. '. Что нового: /gomez, «Настройки тулса», «О проекте».'
         end
         U.log('обновление: запустилась ' .. G.version)
     else

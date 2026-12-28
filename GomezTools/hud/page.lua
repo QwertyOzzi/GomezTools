@@ -439,8 +439,8 @@ local function drawBrowser()
 end
 
 return {
-    { id = 'look',    title = 'Оформление', draw = drawLook,  footer = footer(LOOK) },
-    { id = 'cars',    title = 'Машины',     draw = drawCars },
-    { id = 'radar',   title = 'Радар',      draw = drawRadar, footer = footer(PLACE) },
-    { id = 'browser', title = 'Браузер',    draw = drawBrowser },
+    { id = 'look',    title = 'Оформление', about = 'Вид, рамки, шрифт и размер HUD', draw = drawLook,  footer = footer(LOOK) },
+    { id = 'cars',    title = 'Машины', about = 'Скорость, тюнинг и база машин',     draw = drawCars },
+    { id = 'radar',   title = 'Радар', about = 'Рамка вокруг карты и её место',      draw = drawRadar, footer = footer(PLACE) },
+    { id = 'browser', title = 'Браузер', about = 'Как дела у страницы HUD внутри игры',    draw = drawBrowser },
 }

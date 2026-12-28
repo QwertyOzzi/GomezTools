@@ -12,7 +12,7 @@ local command = { NAME = 'gomez' }
 -- Как ещё называют вкладку: по-русски и прежней командой блока.
 local ALSO = {
     hud = { 'худ', 'hudmenu' }, online = { 'онлайн', 'onl' }, money = { 'заработок', 'деньги' }, nicks = { 'плашки', 'ники', 'plashka' }, afk = { 'афк', 'aafk' },
-    obs = { 'обс', 'co' }, gov = { 'гос', 'госволна', 'govs' }, call = { 'зовут', 'оклик' }, forum = { 'жалобы', 'жалоба', 'жб' }, general = { 'общее', 'настройки' },
+    obs = { 'обс', 'co' }, gov = { 'гос', 'госволна', 'govs' }, call = { 'зовут', 'оклик' }, forum = { 'жалобы', 'жалоба', 'жб' }, general = { 'общее', 'настройки', 'тулс' },
 }
 
 local function findTab(word)
@@ -25,6 +25,9 @@ end
 local function findPage(tab, word)
     for _, page in ipairs(tab.pages or {}) do
         if page.id == word or U.lower(page.title) == word then return page end
+    end
+    for _, page in ipairs(tab.pages or {}) do -- хватит и начала: /gomez общее сторож
+        if #word >= 4 and U.lower(page.title):sub(1, #word) == word then return page end
     end
 end
 
