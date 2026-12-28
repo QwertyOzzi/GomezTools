@@ -11,21 +11,13 @@ local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true,
     smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
     speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo, winter или sakura, см. cosmo.lua
     winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} }, -- car, shooting, tested и skip: съёмка машины
-    sakura = { power = 'mid', trial = false, proven = '' }, carAlert = true })
+    sakura = { power = 'mid', trial = false, proven = '' }, carNotice = true }) -- carNotice: своя плашка о прочности и бензине, иначе старое окно
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон и учёт онлайна' }
 hud.handling = G.load('hud/handling') -- хендлинг игры: сток каждой модели
 hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
 local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос», «Зима» и «Сакура»
 hud.cosmo = cosmo
-
-local function carAlertCode()
-    return ('if(window.__gtCarAlertSet)window.__gtCarAlertSet(%s);'):format(cfg.carAlert ~= false and 'true' or 'false')
-end
-
-local function carAlertInitCode()
-    return ('window.__gtCarAlertInitialEnabled=%s;window.__gtCarAlertInitialTheme=%q;'):format(cfg.carAlert ~= false and 'true' or 'false', cfg.speedoKind)
-end
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
 local FILES = G.root .. '\\hud'       -- программа: двигатель, страница cef\*.js, библиотеки lib\*.lua
@@ -263,8 +255,8 @@ local function dailyCode() return ('window.__gtDaily=%s;\n'):format(jsText(daily
 -- Гладкие рамки и размеры для страницы, их понимает cef\hud.js. Числа могли поправить в файле руками.
 local function lookCode(size, speedo)
     local function percent(value) return math.floor(U.clamp(tonumber(value) or 100, 50, 200)) end
-    return ('window.__gtLook={on:%s,size:%d,speedo:%d};if(window.setHudLook)window.setHudLook(window.__gtLook);\n')
-        :format(tostring(cfg.smooth ~= false), percent(size or cfg.size), percent(speedo or cfg.speedo))
+    return ('window.__gtLook={on:%s,size:%d,speedo:%d,oldNotice:%s};if(window.setHudLook)window.setHudLook(window.__gtLook);\n')
+        :format(tostring(cfg.smooth ~= false), percent(size or cfg.size), percent(speedo or cfg.speedo), tostring(cfg.carNotice == false))
 end
 
 -- Просьба странице прислать данные учёта, если из его кода их не прочитать. Ответ ловит catchFromPage.
@@ -303,7 +295,7 @@ local function build()
 
     -- Это страница получает перед hud.js: рисование гладких рамок (cef\vector.js) и размеры. HUD сразу
     -- появляется в нужном виде. Нет файла или он упал, HUD работает со старыми рамками.
-    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. theirsCode .. carAlertInitCode() end
+    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. theirsCode() end
     function env.hudDaily() return daily and daily[1] end
     function env.hudCash() return G.byId.money and G.byId.money.cash() end
 
@@ -476,9 +468,9 @@ function hud.state()
     local state = run and run.commands.hudmenu and run.env.HudApiState() or nil
     if state then -- это храним мы, а не двигатель
         state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
+        state.carNotice = cfg.carNotice ~= false
         state.speedoKind, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense
         state.winterPower, state.sakuraPower, state.myCar = cfg.winter.power, cfg.sakura.power, cfg.winter.car
-        state.carAlert = cfg.carAlert ~= false
     end
     return state
 end
@@ -494,11 +486,9 @@ function hud.showLook(size, speedo)
     hud.call(function(env) env.HudApi.js(lookCode(size, speedo)) end, true)
 end
 
--- Переключатель карточки прочности. Старое предупреждение вернётся, если выключить.
-function hud.setCarAlert(value)
-    cfg.carAlert = value and true or false
-    G.store.save()
-    hud.call(function(env) env.HudApi.js(carAlertCode()) end, true)
+-- Показать плашку о машине на пару секунд, чтобы не разбивать машину ради проверки.
+function hud.showNotice()
+    hud.call(function(env) env.HudApi.js('if(window.__gtCarNoticeDemo)window.__gtCarNoticeDemo();') end, true)
 end
 
 -- Новое число для строки под деньгами. value nil: пусть двигатель считает сам, как до блока «Заработок».
@@ -635,10 +625,6 @@ function hud.tick(now)
     local r = run
     if not r then return end
     r.env.ArzHudCefQueue.flush()
-    if r.commands.hudmenu and r.env.HudApi.ready() and r.carAlertTheme ~= cfg.speedoKind then
-        r.carAlertTheme = cfg.speedoKind
-        r.env.HudApi.js(('if(window.__gtCarAlertTheme)window.__gtCarAlertTheme(%q);'):format(cfg.speedoKind))
-    end
     if #r.later > 0 then
         local list = r.later
         r.later = {}

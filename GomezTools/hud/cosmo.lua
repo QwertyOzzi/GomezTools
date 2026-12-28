@@ -10,6 +10,8 @@ local raw = require 'mimgui'
 local cfg = hud.cfg
 
 local cosmo = {}
+local LIFT = { cosmo = 0.23, winter = 0.24, sakura = 0.275 } -- насколько приборка выше своей середины, в её ширинах
+local look -- размер и сила эффектов, ниже
 local KINDS = { -- виды, которые рисует видеокарта. Настройки каждого лежат в cfg под тем же именем
     cosmo  = { scene = 'hud/cosmo_scene',  file = 'cosmo.bin',  name = 'Космический спидометр', at = 'космическом спидометре' },
     winter = { scene = 'hud/winter_scene', file = 'winter.bin', name = 'Зимний спидометр',      at = 'зимнем спидометре' },
@@ -140,7 +142,13 @@ local function tick(r, now)
     local on = state == 'draw'
     if page.on ~= on or now >= page.pingAt then
         page.on, page.pingAt = on, now + 2
-        js(('if(window.__gtCosmo)window.__gtCosmo.hide(%s);'):format(tostring(on)))
+        local place = 'null' -- над чем вставать плашке о машине: середина и верх приборки в долях экрана
+        if on and scene and scene.place then
+            local w, h = getScreenResolution()
+            local at = scene.place(w, h, look().size)
+            place = ("{kind:'%s',x:%.4f,y:%.4f}"):format(cfg.speedoKind, at.x, at.y - (LIFT[cfg.speedoKind] or 0.24) * at.w * w / h)
+        end
+        js(('window.__gtSpeedoPlace=%s;if(window.__gtCosmo)window.__gtCosmo.hide(%s);'):format(place, tostring(on)))
     end
 end
 
@@ -238,7 +246,7 @@ local gap = 1 / 60
 local cursorFor = 0 -- сколько секунд курсор виден, пока ты давишь на газ
 local held -- число с ползунка, пока его держат: { поле, значение }
 
-local function look()
+function look()
     local function value(field, usual)
         return U.clamp(tonumber(held and held[1] == field and held[2] or cfg.cosmo[field]) or usual, 0, 100) / 100
     end

@@ -38,10 +38,10 @@
         }
         const oldRadar = document.getElementById('arizona-radar-frame');
         if (oldRadar) oldRadar.remove();
+        const oldCarNotice = document.getElementById('gt-car-notice');
+        if (oldCarNotice) oldCarNotice.remove();
         const oldNotice = document.getElementById('arizona-vehicle-notice');
         if (oldNotice) oldNotice.remove();
-        const oldCarAlert = document.getElementById('gt-car-alert');
-        if (oldCarAlert) oldCarAlert.remove();
         if (hudPlates) hudPlates.stop(); // [GomezTools]
         document.body.classList.remove('gt-vector');
         intervals.forEach(id => window.clearInterval(id));
@@ -83,7 +83,7 @@
     // [GomezTools] Smooth frames and the size of the HUD: cef\vector.js, loaded right before this file.
     // Its settings come from the menu: window.__gtLook = { on, size, speedo }, sizes in percent.
     const smooth = window.__gtVector || null;
-    const gtLook = Object.assign({ on: true, size: 100, speedo: 100 }, window.__gtLook);
+    const gtLook = Object.assign({ on: true, size: 100, speedo: 100, oldNotice: false }, window.__gtLook);
     const gtIcon = name => (smooth && smooth.icons[name]) || '';
     // The numbers use the font of Arizona's own interface. It has its owners, so the project does not carry it: we take
     // the copy the user keeps in data\hud\font.woff (see hud\init.lua) or the one this page has already declared.
@@ -1702,38 +1702,20 @@
         @media (prefers-reduced-motion: reduce) { #arizona-vehicle-notice { transition: none; } }
 
 
-        /* GomezTools: compact vehicle-health card. */
-        #gt-car-alert {
-            --gt-ca-accent: #69b8c1;
-            --gt-ca-border: rgba(105,184,193,.34);
-            --gt-ca-glow: rgba(105,184,193,.13);
-            position: fixed; right: 24px; bottom: 220px; z-index: 0;
-            display: flex; align-items: center; gap: 13px;
-            width: 320px; max-width: calc(100vw - 32px); min-height: 76px;
-            box-sizing: border-box; padding: 13px 16px;
-            border: 1px solid var(--gt-ca-border); border-radius: 14px;
-            background: linear-gradient(145deg, rgba(24,29,37,.97), rgba(12,16,23,.97));
-            box-shadow: 0 8px 24px rgba(0,0,0,.34), 0 0 18px var(--gt-ca-glow), inset 0 1px 0 rgba(255,255,255,.045);
-            color: #f0f2f5; font: 600 14px/1.35 'Montserrat', sans-serif;
-            pointer-events: none; opacity: 0; visibility: hidden;
-            transform: translateY(8px) scale(.985);
-            transition: opacity .22s ease, transform .28s cubic-bezier(.2,.8,.2,1), visibility .22s;
+        /* [GomezTools] car warning: a slim plate above the speedometer */
+        #gt-car-notice {
+            position: fixed; left: 0; top: 0; z-index: 0; pointer-events: none;
+            display: flex; align-items: center; gap: 9px; height: 36px; box-sizing: border-box; padding: 0 13px 0 10px;
+            border: 1px solid var(--c); border-radius: 18px; background: rgba(var(--b, 14,20,28), .9);
+            color: #fff; font: 600 12.5px/1 'Montserrat', sans-serif; white-space: nowrap;
+            transform-origin: 50% 100%; transform: translate(-50%, calc(-100% + 8px)) scale(var(--s, 1));
+            opacity: 0; visibility: hidden; transition: opacity .25s ease, transform .3s ease-out, visibility .25s;
         }
-        #gt-car-alert.gt-visible { opacity: 1; visibility: visible; transform: translateY(0) scale(1); }
-        #gt-car-alert .gt-car-alert-icon {
-            display: flex; align-items: center; justify-content: center; flex: 0 0 42px; height: 42px;
-            border: 1px solid var(--gt-ca-border); border-radius: 12px;
-            color: var(--gt-ca-accent); background: var(--gt-ca-glow);
-        }
-        #gt-car-alert .gt-car-alert-icon svg { width: 25px; height: 25px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-        #gt-car-alert .gt-car-alert-body { flex: 1; min-width: 0; }
-        #gt-car-alert .gt-car-alert-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 9px; }
-        #gt-car-alert .gt-car-alert-title { color: #f0f2f5; font-size: 14px; font-weight: 700; white-space: nowrap; }
-        #gt-car-alert .gt-car-alert-value { color: var(--gt-ca-accent); font: 700 13px/1 'Montserrat', sans-serif; white-space: nowrap; }
-        #gt-car-alert .gt-car-alert-track { height: 5px; width: 100%; overflow: hidden; border-radius: 8px; background: rgba(255,255,255,.09); }
-        #gt-car-alert .gt-car-alert-fill { display: block; height: 100%; width: 100%; border-radius: inherit; background: linear-gradient(90deg, var(--gt-ca-accent), rgba(255,255,255,.82)); transition: width .22s ease; }
-        @media (prefers-reduced-motion: reduce) { #gt-car-alert { transition: none; } }
-
+        #gt-car-notice.shown, #gt-car-notice.demo { opacity: 1; visibility: visible; transform: translate(-50%, -100%) scale(var(--s, 1)); }
+        #gt-car-notice svg { width: 20px; height: 20px; fill: none; stroke: var(--a); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+        #gt-car-notice i { width: 48px; height: 4px; border-radius: 2px; background: rgba(255,255,255,.17); }
+        #gt-car-notice u { display: block; height: 4px; border-radius: 2px; background: var(--a); }
+        #gt-car-notice b { color: var(--a); font-weight: 700; }
 
         /* Match the rounded dashboard, with a vivid red warning accent. */
         #arizona-vehicle-notice {
@@ -1828,6 +1810,7 @@
         body[data-arz-hud-view="dim"] #my-custom-speedo,
         body[data-arz-hud-view="dim"] #arizona-radar-frame,
         body[data-arz-hud-view="dim"] #arizona-vehicle-notice,
+        body[data-arz-hud-view="dim"] #gt-car-notice,
         body[data-arz-hud-view="dim"] .hud-geo-position,
         body[data-arz-hud-view="dim"] .hud__geo-position,
         body[data-arz-hud-view="dim"] .hud-damage-informer__info-item,
@@ -1839,6 +1822,7 @@
         body[data-arz-hud-view="hidden"] #my-custom-speedo,
         body[data-arz-hud-view="hidden"] #arizona-radar-frame,
         body[data-arz-hud-view="hidden"] #arizona-vehicle-notice,
+        body[data-arz-hud-view="hidden"] #gt-car-notice,
         body[data-arz-hud-view="hidden"] .hud-geo-position,
         body[data-arz-hud-view="hidden"] .hud__geo-position,
         body[data-arz-hud-view="hidden"] .hud-damage-informer__info-item,
@@ -2136,7 +2120,7 @@
     // transition tick, so we make every animation/transition finish in 1 ms (end state is kept,
     // animationend/transitionend still fire, so UI logic is unaffected) and drop backdrop-filter,
     // the most expensive effect to composite. Our own HUD/menu keep their look (eco mode covers them).
-    const LITE_KEEP = '#my-custom-hud, #my-custom-speedo, #arizona-radar-frame, #arizona-vehicle-notice, #arizona-hud-settings-menu, [class^="arzhud"], [id^="arzhud"]';
+    const LITE_KEEP = '#my-custom-hud, #my-custom-speedo, #arizona-radar-frame, #arizona-vehicle-notice, #gt-car-notice, #arizona-hud-settings-menu, [class^="arzhud"], [id^="arzhud"]';
     const LITE_CSS = `
         html.arz-lite *:not(:is(${LITE_KEEP}), :is(${LITE_KEEP}) *),
         html.arz-lite *:not(:is(${LITE_KEEP}), :is(${LITE_KEEP}) *)::before,
@@ -2199,7 +2183,7 @@
     // [DIAG 2026-12-21] /huddump: write the page's layer layout to the CEF log (cef/!CEFHOST.txt) so we
     // can see how Arizona's windows sit relative to our overlays (radar frame, online banner, speedo).
     window.__arzDumpLayers = function() {
-        const own = '#my-custom-hud, #my-custom-speedo, #arizona-radar-frame, #arizona-vehicle-notice, #arizona-hud-settings-menu, [id^="arzhud"], [id^="arzon"], #arz-online-banner, [class*="arzf"]';
+        const own = '#my-custom-hud, #my-custom-speedo, #arizona-radar-frame, #arizona-vehicle-notice, #gt-car-notice, #arizona-hud-settings-menu, [id^="arzhud"], [id^="arzon"], #arz-online-banner, [class*="arzf"]';
         const desc = (el) => {
             let s = el.tagName.toLowerCase();
             if (el.id) s += '#' + el.id;
@@ -3064,7 +3048,7 @@
             if (eventName === 'event.arizonahud.vehicleLiters') {
                 const liters = Number(val);
                 if (!isNaN(liters)) {
-                    speedoState.fuel = liters;
+                    speedoState.fuel = liters; fuelHeard = true;
                     if (liters > speedoState.maxFuel) speedoState.maxFuel = liters;
                     updateSpeedoFuel();
                 }
@@ -3309,155 +3293,140 @@
         syncSnow();
     }
 
+    // [GomezTools] Car warnings: a slim plate above the speedometer, or the old window if the menu says so.
+    // Getting out of the car, the game says "0 HP" while the ped still counts as the driver. So a value has to hold for
+    // a second with you at the wheel before anybody hears about it, and 0 HP itself is never a warning.
+    const CAR_ICONS = {
+        hp: '<path d="M4.2 12.2 6 7.4A2.1 2.1 0 0 1 8 6h8a2.1 2.1 0 0 1 2 1.4l1.8 4.8M4.6 12.2h14.8a1.6 1.6 0 0 1 1.6 1.6v3.6H3v-3.6a1.6 1.6 0 0 1 1.6-1.6ZM5 17.4v1.6M19 17.4v1.6M6.6 14.8h1.8M15.6 14.8h1.8"/>',
+        fuel: '<path d="M5 20V6a2 2 0 0 1 2-2h5a2 2 0 0 1 2 2v14M3.6 20h11.8M7.4 7.4h4.2v3.2H7.4zM14 12h1.6a1.6 1.6 0 0 1 1.6 1.6v2.6a1.5 1.5 0 0 0 3 0V9.4L17.4 6.6"/>'
+    };
+    const CAR_COLORS = { usual: ['#22dcec', '14,20,28'], winter: ['#b9e6fb', '18,30,44'], cosmo: ['#b3a2ff', '24,18,46'], sakura: ['#ffa3c7', '48,20,38'] };
+    const HOLDS = 1000, STAYS = 4000;
+    const carNotice = document.createElement('div');
+    carNotice.id = 'gt-car-notice';
+    carNotice.innerHTML = '<svg viewBox="0 0 24 24"></svg><span></span><i><u></u></i><b></b>';
+    document.body.appendChild(carNotice);
+    const [noticeIcon, noticeText, noticeBar, noticeValue] = ['svg', 'span', 'u', 'b'].map(tag => carNotice.querySelector(tag));
+    let noticeEnds = 0, noticeWhat = '', driverSince = -1;
+    const carSaid = { hp: null, fuel: null };  // { car, level }: what this very car has been told about
+    const carHeld = { hp: { level: 0, since: 0 }, fuel: { level: 0, since: 0 } };
+
+    function placeCarNotice() {
+        const drawn = document.body.classList.contains('gt-cosmo') && window.__gtSpeedoPlace;
+        const kind = drawn ? drawn.kind : document.body.classList.contains('arz-winter') ? 'winter' : 'usual';
+        let x = innerWidth - 200, y = innerHeight * .76;
+        if (drawn) { x = drawn.x * innerWidth; y = drawn.y * innerHeight; }
+        else {
+            const box = dom.speedo && dom.speedo.getBoundingClientRect();
+            if (box && box.width > 40) { x = (box.left + box.right) / 2; y = box.top - 10; }
+        }
+        const scale = Math.max(.9, Math.min(2, innerHeight / 900)), half = carNotice.offsetWidth * scale / 2 + 10;
+        carNotice.style.left = Math.round(Math.max(half, Math.min(innerWidth - half, x))) + 'px';
+        carNotice.style.top = Math.round(Math.max(50 * scale, y)) + 'px';
+        carNotice.style.setProperty('--s', scale.toFixed(3));
+        return CAR_COLORS[kind] || CAR_COLORS.usual;
+    }
+
+    function hideCarNotice() {
+        noticeEnds = 0; noticeWhat = '';
+        carNotice.classList.remove('shown');
+    }
+
+    function showCarNotice(what, level, value, part) {
+        noticeWhat = what;
+        noticeEnds = performance.now() + STAYS;
+        noticeIcon.innerHTML = CAR_ICONS[what];
+        noticeText.textContent = what === 'fuel' ? (level > 1 ? 'Бензин почти всё' : 'Пора заправиться') : level > 1 ? 'Срочно в сервис' : 'Пора в сервис';
+        noticeValue.textContent = Math.round(value) + (what === 'fuel' ? ' л' : ' HP');
+        noticeBar.style.width = Math.max(4, Math.min(100, part * 100)).toFixed(0) + '%';
+        const colors = placeCarNotice();
+        const color = level > 1 ? '#ff6b74' : colors[0];
+        carNotice.style.setProperty('--a', color);
+        carNotice.style.setProperty('--c', color + '73');
+        carNotice.style.setProperty('--b', colors[1]);
+        carNotice.classList.add('shown');
+    }
+
+    // 0 fine, 1 low, 2 very low, null nothing to go by
+    function carLevels() {
+        const most = Math.max(speedoState.maxHp || 1000, carHp), hp = speedoState.hp, fuel = speedoState.fuel;
+        const low = most >= 4000 ? 3000 : 500, bad = most >= 4000 ? 1500 : 300;
+        return {
+            hp: hpVehicleId === null || !(hp > 0) ? null : hp <= bad ? 2 : hp <= low ? 1 : 0,
+            fuel: !fuelHeard || !(fuel >= 0) ? null : fuel <= 5 ? 2 : fuel <= 15 ? 1 : 0,
+            most: most, fixed: hp > low * 1.1, filled: fuel > 20
+        };
+    }
+
+    function checkCar() {
+        const now = performance.now();
+        const driving = speedoState.visible && speedoState.isDriver;
+        if (!driving) {
+            driverSince = -1;
+            carHeld.hp.level = carHeld.fuel.level = 0;
+            hideCarNotice();
+            vehicleNotice.classList.remove('notice-visible');
+            oldNoticeKey = '';
+            return;
+        }
+        if (driverSince < 0) { driverSince = now; carHeld.hp.since = carHeld.fuel.since = now; }
+        const levels = carLevels(), sure = {};
+        ['hp', 'fuel'].forEach(what => {
+            const held = carHeld[what], level = levels[what] || 0;
+            if (held.level !== level) { held.level = level; held.since = now; }
+            sure[what] = now - held.since >= HOLDS && now - driverSince >= HOLDS ? level : 0;
+            const said = carSaid[what];
+            if (said && (said.car !== hpVehicleId || levels[what] === 0 && levels[what === 'hp' ? 'fixed' : 'filled'] && now - held.since >= HOLDS)) carSaid[what] = null;
+        });
+        if (gtLook.oldNotice) { hideCarNotice(); return oldCarNotice(sure, now); }
+        vehicleNotice.classList.remove('notice-visible');
+        oldNoticeKey = '';
+        if (noticeEnds && now >= noticeEnds) hideCarNotice();
+        for (const what of ['hp', 'fuel']) {
+            const said = carSaid[what] ? carSaid[what].level : 0;
+            if (sure[what] <= said || noticeEnds && noticeWhat !== what) continue; // the other plate is still up: next turn
+            carSaid[what] = { car: hpVehicleId, level: sure[what] };
+            showCarNotice(what, sure[what], what === 'hp' ? speedoState.hp : speedoState.fuel, what === 'hp' ? speedoState.hp / levels.most : speedoState.fuel / (speedoState.maxFuel || 100));
+            break;
+        }
+    }
+
     const vehicleNotice = document.createElement('div');
     vehicleNotice.id = 'arizona-vehicle-notice';
-    vehicleNotice.innerHTML = '<div class="notice-title">\u0421\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0430\u0432\u0442\u043e\u043c\u043e\u0431\u0438\u043b\u044f</div><div class="notice-line notice-hp"></div><div class="notice-line notice-fuel"></div>';
+    vehicleNotice.innerHTML = '<div class="notice-title">Состояние автомобиля</div><div class="notice-line notice-hp"></div><div class="notice-line notice-fuel"></div>';
     document.body.appendChild(vehicleNotice);
     const noticeHp = vehicleNotice.querySelector('.notice-hp');
     const noticeFuel = vehicleNotice.querySelector('.notice-fuel');
-    const activeWarnings = {hp: false, fuel: false};
-
-    // HP gets the GomezTools card; fuel keeps the original Arizona notice.
-    const gtCarAlert = document.createElement('div');
-    gtCarAlert.id = 'gt-car-alert';
-    gtCarAlert.innerHTML = '<div class="gt-car-alert-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13.5 5.7 8a2 2 0 0 1 1.9-1.4h8.8A2 2 0 0 1 18.3 8l1.7 5.5v4a.8.8 0 0 1-.8.8h-1.1a.8.8 0 0 1-.8-.8v-1H6.7v1a.8.8 0 0 1-.8.8H4.8a.8.8 0 0 1-.8-.8z"/><path d="M4.5 13.5h15M7 10.5h.01M17 10.5h.01M7 16.5h.01M17 16.5h.01"/></svg></div><div class="gt-car-alert-body"><div class="gt-car-alert-top"><span class="gt-car-alert-title"></span><b class="gt-car-alert-value"></b></div><div class="gt-car-alert-track"><i class="gt-car-alert-fill"></i></div></div>';
-    document.body.appendChild(gtCarAlert);
-    const gtCarAlertTitle = gtCarAlert.querySelector('.gt-car-alert-title');
-    const gtCarAlertValue = gtCarAlert.querySelector('.gt-car-alert-value');
-    const gtCarAlertFill = gtCarAlert.querySelector('.gt-car-alert-fill');
-
-    let carAlertEnabled = window.__gtCarAlertInitialEnabled !== false;
-    let carAlertHideTimer = null;
-    let carAlertVehicleId = null, carAlertLowShown = false, carAlertCriticalShown = false;
-    let hpVehicleId = null, pedVehicleId = null;
-    let vehicleExitUntil = 0;
-    let noticeKey = '', noticeLastShown = -Infinity, noticeUntil = 0;
-
-    function hideCarAlert() {
-        if (carAlertHideTimer !== null) clearTimeout(carAlertHideTimer);
-        carAlertHideTimer = null;
-        gtCarAlert.classList.remove('gt-visible');
-        gtCarAlert.setAttribute('aria-hidden', 'true');
+    let oldNoticeKey = '', oldNoticeLast = -Infinity, oldNoticeUntil = 0;
+    function oldCarNotice(sure, now) {
+        const key = (sure.hp ? 'hp' : '') + (sure.fuel ? 'fuel' : '');
+        if (key) {
+            noticeHp.textContent = sure.hp ? 'Пора в сервис — прочность ' + Math.round(speedoState.hp) + ' HP.' : '';
+            noticeFuel.textContent = sure.fuel ? 'Пора заправиться — осталось ' + Math.round(speedoState.fuel) + ' л.' : '';
+            if (key !== oldNoticeKey || now - oldNoticeLast >= 45000) { oldNoticeLast = now; oldNoticeUntil = now + 6000; }
+        }
+        oldNoticeKey = key;
+        vehicleNotice.classList.toggle('notice-visible', !!key && now < oldNoticeUntil);
     }
+    let fuelHeard = false;
+    setInterval(checkCar, 250);
 
-    function positionCarAlert() {
-        const width = gtCarAlert.offsetWidth || 320;
-        const height = gtCarAlert.offsetHeight || 76;
-        const speedoEl = document.getElementById('my-custom-speedo');
-        if (speedoEl && speedoState.visible && !speedoEl.classList.contains('speedo-hidden') && !speedoIsCovered()) {
-            const rect = speedoEl.getBoundingClientRect();
-            const left = Math.max(12, Math.min(window.innerWidth - width - 12, rect.right - width));
-            const top = Math.max(12, rect.top - height - 12);
-            gtCarAlert.style.left = left + 'px';
-            gtCarAlert.style.top = top + 'px';
-            gtCarAlert.style.right = 'auto';
-            gtCarAlert.style.bottom = 'auto';
-        } else {
-            gtCarAlert.style.left = 'auto';
-            gtCarAlert.style.top = 'auto';
-            gtCarAlert.style.right = '24px';
-            gtCarAlert.style.bottom = '220px';
+    // "Show" in the menu
+    let demoTimer = 0;
+    window.__gtCarNoticeDemo = () => {
+        if (gtLook.oldNotice) return;
+        clearTimeout(demoTimer);
+        const driving = speedoState.visible && speedoState.isDriver;
+        showCarNotice('hp', 1, 434, .434);
+        if (!driving) { // on foot the check above would take it away at once
+            carNotice.classList.add('demo');
+            demoTimer = setTimeout(() => carNotice.classList.remove('demo'), STAYS);
         }
-    }
-
-    function showCarAlert(level, hp, maxHp) {
-        if (!carAlertEnabled) return;
-        gtCarAlertTitle.textContent = level === 'critical' ? 'Срочно в сервис' : 'Пора в сервис';
-        gtCarAlertValue.textContent = Math.round(hp) + ' HP';
-        gtCarAlertFill.style.width = Math.max(0, Math.min(100, hp / maxHp * 100)).toFixed(1) + '%';
-        positionCarAlert();
-        gtCarAlert.setAttribute('aria-hidden', 'false');
-        gtCarAlert.classList.add('gt-visible');
-        if (carAlertHideTimer !== null) clearTimeout(carAlertHideTimer);
-        carAlertHideTimer = setTimeout(() => {
-            carAlertHideTimer = null;
-            hideCarAlert();
-        }, 4000);
-    }
-
-    function checkCarAlert(now) {
-        if (!carAlertEnabled || now < vehicleExitUntil || !speedoState.visible || !speedoState.isDriver ||
-            pedVehicleId === null || hpVehicleId === null || hpVehicleId !== pedVehicleId) return;
-        const hp = Number(speedoState.hp);
-        if (!Number.isFinite(hp) || hp < 0) return;
-        const maxHp = Math.max(1000, Number(speedoState.maxHp) || 0, Number(carHp) || 0);
-        if (carAlertVehicleId !== hpVehicleId) {
-            carAlertVehicleId = hpVehicleId;
-            carAlertLowShown = false;
-            carAlertCriticalShown = false;
-        }
-        const lowThreshold = maxHp >= 4000 ? 3000 : 500;
-        const criticalThreshold = Math.min(lowThreshold * .5, maxHp * .25);
-        if (hp > lowThreshold * 1.12) {
-            carAlertLowShown = false;
-            carAlertCriticalShown = false;
-            return;
-        }
-        if (hp <= criticalThreshold && !carAlertCriticalShown) {
-            carAlertCriticalShown = true;
-            carAlertLowShown = true;
-            showCarAlert('critical', hp, maxHp);
-        } else if (hp <= lowThreshold && !carAlertLowShown) {
-            carAlertLowShown = true;
-            showCarAlert('low', hp, maxHp);
-        }
-    }
-
-    function updateVehicleNotice() {
-        const now = performance.now();
-        if (carAlertEnabled) checkCarAlert(now);
-        const canWarn = speedoState.visible && speedoState.isDriver && now >= vehicleExitUntil;
-        const showOldHp = activeWarnings.hp && !carAlertEnabled;
-        const key = canWarn ? (showOldHp ? 'hp' : '') + (activeWarnings.fuel ? 'fuel' : '') : '';
-        if (!key) {
-            vehicleNotice.classList.remove('notice-visible');
-            noticeKey = ''; noticeUntil = 0;
-            return;
-        }
-        noticeHp.textContent = showOldHp ? 'Пора в сервис — прочность ' + Math.round(speedoState.hp) + ' HP.' : '';
-        noticeFuel.textContent = activeWarnings.fuel ? 'Пора заправиться — осталось ' + Math.round(speedoState.fuel) + ' л.' : '';
-        if (key !== noticeKey || now - noticeLastShown >= 45000) {
-            noticeLastShown = now; noticeUntil = now + 6000;
-        }
-        noticeKey = key;
-        vehicleNotice.classList.toggle('notice-visible', now < noticeUntil);
-    }
-
-    window.__gtCarAlertSet = function(value) {
-        const next = Boolean(value);
-        if (next === carAlertEnabled) return;
-        carAlertEnabled = next;
-        if (next) {
-            carAlertVehicleId = null;
-            carAlertLowShown = false;
-            carAlertCriticalShown = false;
-        } else {
-            hideCarAlert();
-        }
-        updateVehicleNotice();
     };
-
-    window.__gtCarAlertTheme = function(kind) {
-        const palettes = {
-            usual:  { accent: '#69b8c1', border: 'rgba(105,184,193,.34)', glow: 'rgba(105,184,193,.13)' },
-            winter: { accent: '#a9dff2', border: 'rgba(169,223,242,.38)', glow: 'rgba(169,223,242,.15)' },
-            sakura: { accent: '#ee9fc2', border: 'rgba(238,159,194,.38)', glow: 'rgba(238,159,194,.15)' },
-            cosmo:  { accent: '#a99bff', border: 'rgba(169,155,255,.38)', glow: 'rgba(169,155,255,.16)' }
-        };
-        const palette = palettes[kind] || palettes.usual;
-        gtCarAlert.style.setProperty('--gt-ca-accent', palette.accent);
-        gtCarAlert.style.setProperty('--gt-ca-border', palette.border);
-        gtCarAlert.style.setProperty('--gt-ca-glow', palette.glow);
-    };
-
-    window.__gtCarAlertTheme(window.__gtCarAlertInitialTheme || 'usual');
-    setInterval(updateVehicleNotice, 1000);
 
     const warningIcons = new WeakMap();
     function setVehicleWarning(valueEl, active) {
         if (!valueEl) return;
-        activeWarnings[valueEl === dom.hpVal ? 'hp' : 'fuel'] = active;
-        updateVehicleNotice();
         const block = valueEl.closest('.speedo-stat-block');
         if (!block) return;
         block.classList.toggle('speedo-warning', active);
@@ -3468,6 +3437,7 @@
             old.textContent = active ? '\u26a0' : warningIcons.get(old);
         }
     }
+    let hpVehicleId = null;
     let prevSpeedoHp = -1;
     function updateSpeedoHP() {
         if (!dom.hpVal || (speedoState.hp + ":" + speedoState.maxHp) === prevSpeedoHp) return;
@@ -3600,7 +3570,6 @@
         speedoState.hp = val;
         if (val > speedoState.maxHp) speedoState.maxHp = val;
         updateSpeedoHP();
-        checkCarAlert(performance.now());
     };
 
     const origOnVehLights = window.cef.onVehLights;
@@ -3627,34 +3596,19 @@
     const origOnPedDriver = window.cef.onPedDriver;
     window.cef.onPedDriver = (pedId, isDriver) => {
         if (origOnPedDriver) try { origOnPedDriver(pedId, isDriver); } catch(e) {}
-        const now = performance.now();
         const drv = Boolean(isDriver);
-        if (!drv && speedoState.isDriver) vehicleExitUntil = now + 1100;
         speedoState.isDriver = drv;
         speedoState.visible = drv;
         updateSpeedoVisibility();
-        if (!drv) {
-            hpVehicleId = null;
-            hideCarAlert();
-        }
-        updateVehicleNotice();
     };
 
     const origOnPedVehicle = window.cef.onPedVehicle;
     window.cef.onPedVehicle = (vehId, inVehicle) => {
         if (origOnPedVehicle) try { origOnPedVehicle(vehId, inVehicle); } catch(e) {}
         if (!inVehicle) {
-            vehicleExitUntil = performance.now() + 1100;
-            pedVehicleId = null;
-            hpVehicleId = null;
             speedoState.isDriver = false;
             speedoState.visible = false;
             updateSpeedoVisibility();
-            hideCarAlert();
-            updateVehicleNotice();
-        } else {
-            pedVehicleId = vehId;
-            hpVehicleId = null; // wait for this vehicle's fresh HP event
         }
     };
 
@@ -3923,7 +3877,7 @@
     // order. So our layers get z-index 0 and are kept as the FIRST children of <body>: then every
     // Arizona element that comes later in the page (all its windows) paints above them.
     // The settings menu and toasts are not touched: they stay on top.
-    const BOTTOM_LAYER_IDS = ['my-custom-hud', 'my-custom-speedo', 'arizona-radar-frame', 'arz-online-banner', 'arizona-vehicle-notice', 'gt-car-alert', 'hud-green-zone'];
+    const BOTTOM_LAYER_IDS = ['my-custom-hud', 'my-custom-speedo', 'arizona-radar-frame', 'arz-online-banner', 'arizona-vehicle-notice', 'gt-car-notice', 'hud-green-zone'];
     (function installBottomLayers() {
         let style = document.getElementById('arz-bottom-layers-style');
         if (!style) {

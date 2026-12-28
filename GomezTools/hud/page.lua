@@ -85,7 +85,7 @@ end
 local FIELDS = { 'enabled', 'theme', 'frameStyle', 'frameAnim', 'glow', 'damage.enabled', 'payday.enabled', 'time.enabled',
     'radar.enabled', 'radar.frameStyle', 'radar.scale', 'radar.offsetX', 'radar.offsetY' }
 local LOOK  = { theme = 'amethyst', frameStyle = 'tactical', frameAnim = true, glow = 60, numbers = 1, smooth = true, size = 100, speedo = 100,
-    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carAlert = true }
+    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carNotice = true }
 local PLACE = { ['radar.frameStyle'] = 'follow', ['radar.scale'] = 100, ['radar.offsetX'] = 0, ['radar.offsetY'] = 0 }
 
 local SETTERS = { -- то, что хранится не вместе с рамками окон
@@ -96,6 +96,7 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     speedoCompact = function(env) env.toggleSpeedoCompactCmd() end,
     smooth        = function(_, value) hud.setLook('smooth', value) end,
     size          = function(_, value) hud.setLook('size', value) end,
+    carNotice     = function(_, value) hud.setLook('carNotice', value) end,
     speedo        = function(_, value) hud.setLook('speedo', value) end,
     speedoKind    = function(_, value) hud.cosmo.pick(value) end,
     cosmoFx       = function(_, value) hud.cosmo.set('fx', value) end,
@@ -103,7 +104,6 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     winterPower   = function(_, value) hud.cosmo.setPower('winter', value) end,
     sakuraPower   = function(_, value) hud.cosmo.setPower('sakura', value) end,
     myCar         = function(_, value) hud.cosmo.setCar(value) end,
-    carAlert      = function(_, value) hud.setCarAlert(value) end,
 }
 
 local function read(state)
@@ -303,8 +303,9 @@ local function drawLook()
     drawSize(state)
     drawSpeedo(state)
 
-    ui.section('Состояние автомобиля')
-    switch('Карточка прочности', 'Показывать предупреждение о низком и критическом HP вместо старого окна', state.carAlert, SETTERS.carAlert)
+    ui.section('Состояние машины')
+    switch('Плашка над спидометром', 'Скажет, когда пора в сервис или на заправку. Выключишь, вернётся старое окно', state.carNotice, SETTERS.carNotice)
+    if state.carNotice and ui.action('Как это выглядит', 'Покажет плашку на пару секунд', 'Показать') then hud.showNotice() end
 
     ui.section('Рамки окон')
     switch('Рамки в стиле HUD', state.style == 3 and config.frameStyle ~= 'winter' and 'К пресету «Зимний» подходит рамка «Зимний»'

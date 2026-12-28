@@ -91,6 +91,7 @@ function N.load()
         fill   = ffi.cast('nh_fill', memory + OFFSET.fill),
         plate  = ffi.cast('gt_plate', code + PLATE.plate),
         hash   = ffi.cast('gt_hash', code + PLATE.hash),
+        find   = code + PLATE.find,
     }
     N.shared, N.vertices, N.indices = shared, OFFSET.vertices, OFFSET.indices
     N.plates, N.plateVertices, N.plateIndices = plates, 432, 2142
@@ -140,21 +141,18 @@ end
 
 -- Каждое место ищем по байтам. Если после обновления чата хоть одного нет или оно
 -- не единственное, не меняем ничего. Файл _chat.asi не трогаем, при выгрузке всё возвращаем.
-local function patchChat(module)
-    local base = ffi.cast('uint8_t*', module)
-    local header = base + ffi.cast('uint32_t*', base + 0x3C)[0]
-    local start = base + ffi.cast('uint32_t*', header + 0x2C)[0]
-    local code = ffi.string(start, ffi.cast('uint32_t*', header + 0x1C)[0])
+-- Чат бывает двух сборок, код в них один, а записан по-разному: place... находит места, connect... подключает поиск.
+-- Общее у них: rect и label (где вызовы рисования), reserve, measure и length (сколько байт её начала занимает переход).
 
-    local function only(bytes)
-        local at = code:find(bytes, 1, true)
-        if at and not code:find(bytes, at + 1, true) then return at end
-    end
-    local function after(from, distance, bytes)
-        local at = from and code:find(bytes, from, true)
-        if at and at - from <= distance then return at end
-    end
+local function number(pointer) return tonumber(ffi.cast('uintptr_t', pointer)) end
+local function target(from) return from + 4 + ffi.cast('int32_t*', from)[0] end
+local function link(name, to)
+    local from = native.memory + OFFSET['link_' .. name]
+    ffi.copy(from, jump(from, to), 4)
+end
 
+-- Сборка до 26.12.2026.
+local function placeOld(code, only, after)
     -- рисование плашки: прямоугольник, буквы и функция, которая выделяет место под вершины
     local rect    = only('\x68\x00\xE0\xFF\xFF\x50\x8D\x45\xF8\x50\xE8')
     local this    = after(rect, 15, '\x8B\x4E\x14\x83\xC6\x04')
@@ -174,29 +172,108 @@ local function patchChat(module)
     local width   = only('\x83\x7E\x18\x0F\x8B\x80\x84\x00\x00\x00\x8B\x40\x3C\x8B\x48\x08\x8D\x46\x04')
     local measure = width and code:sub(width - 14, width - 5) == '\x55\x8B\xEC\x83\xEC\x08\x56\x8B\xF1\xE8' and width - 14
     if not (label and reserve and cut and measure) then return end
+    return { rect = rect + 11, label = label + 11, reserve = reserve, measure = measure, length = 6,
+        search = search, found = found, split = split }
+end
 
-    local function address(at) return start + at - 1 end
-    local function target(from) return from + 4 + ffi.cast('int32_t*', from)[0] end
-    local function number(pointer) return tonumber(ffi.cast('uintptr_t', pointer)) end
+local function connectOld(at)
+    link('found', at.found)
+    link('split', at.split)
+    link('none', target(at.found + 4))
+    patch(at.search, '\xE9' .. jump(at.search + 1, native.memory + OFFSET.stub_find))
+end
 
-    local rectCall, labelCall = address(rect + 11), address(label + 11)
-    local links = {
-        rect = target(rectCall), text = target(labelCall),
-        found = address(found), split = address(split), none = target(address(found + 4)),
-        measure = address(measure + 6),
-    }
-    for name, to in pairs(links) do
-        local from = native.memory + OFFSET['link_' .. name]
-        ffi.copy(from, jump(from, to), 4)
+-- Сборка от 26.12.2026: '@' ищет общая функция string::find, её зовут два раза, перед циклом и в его конце.
+local function placeNew(code, only, after)
+    local rect    = only('\x68\x00\xE0\xFF\xFF\x50\x8D\x44\x24\x20\x50\xE8')
+    local this    = after(rect, 16, '\x83\xC6\x04\x8B\xCE\x83\x7E\x14\x0F')
+    local color   = after(this, 0x60, '\x52\x56\x68\x00\x00\x00\xFF\x50\x8B\x45\x3C\x51')
+    local label   = after(color, 0x30, '\xC7\x04\x24\x00\x00\x00\x00\xFF\x70\x08\xE8')
+    local reserve = only('\x53\x8B\xD9\x55\x8B\x6C\x24\x10\x56\x8B\x43\x28\x03\xC5\x57\x3D\x00\x00\x01\x00')
+
+    local first  = only('\x33\xC0\x50\x6A\x40\x89\x45\x98\xE8')
+    local start  = after(first, 13, '\x8B\xF0\x83\xFE\xFF\x0F\x84')
+    local length = after(start, 0x100, '\x42\x89\x55\xA0\x59\x84\xC0\x0F\x84')
+    local split  = after(length, 13, '\x8B\x45\x98\x8B\xCE\x2B\xC8\x0F\x84')
+    local cut    = after(split, 0x100, '\x8D\x04\x32\x89\x45\x98')
+    local again  = after(cut, 0x100, '\x46\x56\x6A\x40\x8B\xCF\xE8')
+    local loop   = after(again, 11, '\x8B\xF0\x83\xFE\xFF\x0F\x85')
+
+    local width   = only('\x8B\x80\x84\x00\x00\x00\x8B\x40\x3C\x8B\x48\x08\x8D\x46\x04\x83\x78\x14\x0F')
+    local measure = width and code:sub(width - 13, width - 5) == '\x55\x8B\xEC\x51\x51\x56\x8B\xF1\xE8' and width - 13
+    if not (label and reserve and loop and measure) then return end
+    return { rect = rect + 12, label = label + 11, reserve = reserve, measure = measure, length = 5,
+        first = first + 9, again = again + 7, split = split }
+end
+
+-- Вместо string::find: то же самое, но ответ даёт наш поиск. Нашёл '@': место, дальше чат проверит сам. Нашёл плашку:
+-- сразу туда, где чат вырезает упоминание, мимо проверки имени. Ниже wide: ширина куска, но без следа. Эта сборка
+-- запоминает её в самом куске, а мы меряем в нём и свои слова.
+local FIND = [[
+    8B C1  83 79 14 0F  76 02  8B 01
+    83 EC 08  8B D4  52  FF 71 10  FF 74 24 18  50  E8 00 00 00 00
+    83 C4 10  59  5A  83 F8 01  72 07  77 0B  8B C1  C2 08 00
+    83 C8 FF  C2 08 00
+    90  90  83 C4 0C  8B F1  89 55 A0  E9 00 00 00 00
+    56  8B F1  FF 76 1C  E8 00 00 00 00  8F 46 1C  5E  C3
+]]
+local FIND_CALL, FIND_SPLIT, WIDE, WIDE_CALL = 25, 63, 67, 74
+local finder
+local function connectNew(at)
+    if target(at.first) ~= target(at.again) then return false end
+    if not finder then
+        local body = FIND:gsub('%s+', ''):gsub('%x%x', function(hex) return string.char(tonumber(hex, 16)) end)
+        local memory = kernel.VirtualAlloc(nil, #body, 0x3000, 0x40)
+        if memory == nil then return false end
+        finder = ffi.cast('uint8_t*', memory)
+        ffi.copy(finder, body, #body)
+        ffi.copy(finder + FIND_CALL, jump(finder + FIND_CALL, native.find), 4)
+        ffi.copy(finder + WIDE_CALL, jump(finder + WIDE_CALL, native.memory + OFFSET.width), 4)
     end
-    native.shared.text = number(target(labelCall))
-    native.shared.reserve = number(address(reserve))
-    native.shared.tick = number(kernel.GetTickCount)
+    ffi.copy(finder + FIND_SPLIT, jump(finder + FIND_SPLIT, at.split), 4)
+    N.plates.width = finder + WIDE
+    patch(at.first, jump(at.first, finder))
+    patch(at.again, jump(at.again, finder))
+end
 
-    patch(rectCall, jump(rectCall, native.memory + OFFSET.stub_rect))
-    patch(labelCall, jump(labelCall, native.memory + OFFSET.stub_label))
-    patch(address(search), '\xE9' .. jump(address(search) + 1, native.memory + OFFSET.stub_find))
-    patch(address(measure), '\xE9' .. jump(address(measure) + 1, native.memory + OFFSET.stub_measure))
+local BUILDS = { { placeNew, connectNew }, { placeOld, connectOld } }
+
+local function patchChat(module)
+    local base = ffi.cast('uint8_t*', module)
+    local header = base + ffi.cast('uint32_t*', base + 0x3C)[0]
+    local start = base + ffi.cast('uint32_t*', header + 0x2C)[0]
+    local code = ffi.string(start, ffi.cast('uint32_t*', header + 0x1C)[0])
+
+    local function only(bytes)
+        local at = code:find(bytes, 1, true)
+        if at and not code:find(bytes, at + 1, true) then return at end
+    end
+    local function after(from, distance, bytes)
+        local at = from and code:find(bytes, from, true)
+        if at and at - from <= distance then return at end
+    end
+
+    local at, connect
+    for _, build in ipairs(BUILDS) do
+        at, connect = build[1](code, only, after), build[2]
+        if at then break end
+    end
+    if not at then return end
+    local length = at.length
+    for name, place in pairs(at) do at[name] = start + place - 1 end
+
+    link('rect', target(at.rect))
+    link('text', target(at.label))
+    link('measure', at.measure + length)
+    native.shared.text = number(target(at.label))
+    native.shared.reserve = number(at.reserve)
+    native.shared.tick = number(kernel.GetTickCount)
+    N.plates.width = native.memory + OFFSET.width
+
+    if connect(at) == false then return end
+    patch(at.rect, jump(at.rect, native.memory + OFFSET.stub_rect))
+    patch(at.label, jump(at.label, native.memory + OFFSET.stub_label))
+    patch(at.measure, '\xE9' .. jump(at.measure + 1, native.memory + OFFSET.stub_measure))
     N.patched = true
 end
 
