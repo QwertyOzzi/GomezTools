@@ -85,7 +85,7 @@ end
 local FIELDS = { 'enabled', 'theme', 'frameStyle', 'frameAnim', 'glow', 'damage.enabled', 'payday.enabled', 'time.enabled',
     'radar.enabled', 'radar.frameStyle', 'radar.scale', 'radar.offsetX', 'radar.offsetY' }
 local LOOK  = { theme = 'amethyst', frameStyle = 'tactical', frameAnim = true, glow = 60, numbers = 1, smooth = true, size = 100, speedo = 100,
-    speedoKind = 'usual', cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carNotice = true }
+    speedoKind = 'usual', speedoFx = true, cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carNotice = true }
 local PLACE = { ['radar.frameStyle'] = 'follow', ['radar.scale'] = 100, ['radar.offsetX'] = 0, ['radar.offsetY'] = 0 }
 
 local SETTERS = { -- то, что хранится не вместе с рамками окон
@@ -99,6 +99,7 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     carNotice     = function(_, value) hud.setLook('carNotice', value) end,
     speedo        = function(_, value) hud.setLook('speedo', value) end,
     speedoKind    = function(_, value) hud.cosmo.pick(value) end,
+    speedoFx      = function(_, value) hud.cosmo.setAround(value) end,
     cosmoFx       = function(_, value) hud.cosmo.set('fx', value) end,
     cosmoDense    = function(_, value) hud.cosmo.set('dense', value) end,
     winterPower   = function(_, value) hud.cosmo.setPower('winter', value) end,
@@ -252,14 +253,17 @@ local ABOUT_KIND = {
 
 -- Спидометр: обычный из hud.js или те, что рисует видеокарта (hud\cosmo.lua). Пока держат ползунок, на экране уже новое число.
 local tried, triedAt = nil, 0
+local AROUND = { cosmo = 'Звёзды, камни и цвета по краям', winter = 'Снег, ветер и иней', sakura = 'Лепестки, ветви и ветер' }
 local function drawSpeedo(state)
     ui.section('Спидометр')
     local kind = state.speedoKind
     pick('Вид спидометра', ABOUT_KIND[kind] or ABOUT_KIND.usual, hud.cosmo.KINDS, kind, SETTERS.speedoKind)
+    if kind == 'usual' then return end
+    switch('Эффекты вокруг экрана', AROUND[kind] .. '. Выключи, и останется только сама приборка, это легче всего для видеокарты', state.speedoFx, SETTERS.speedoFx)
     if kind == 'winter' or kind == 'sakura' then
         local winter = kind == 'winter'
-        pick(winter and 'Сила снега' or 'Сила лепестков', (winter and 'Сколько снега и ветра летит навстречу' or 'Сколько лепестков и веток летит навстречу') .. '. «Лёгкая» легче всего и для видеокарты',
-            hud.cosmo.POWERS, winter and state.winterPower or state.sakuraPower, winter and SETTERS.winterPower or SETTERS.sakuraPower)
+        if state.speedoFx then pick(winter and 'Сила снега' or 'Сила лепестков', (winter and 'Сколько снега и ветра летит навстречу' or 'Сколько лепестков и веток летит навстречу') .. '. «Лёгкая» легче всего и для видеокарты',
+            hud.cosmo.POWERS, winter and state.winterPower or state.sakuraPower, winter and SETTERS.winterPower or SETTERS.sakuraPower) end
         switch('Моя машина в приборке', 'Берёт модель прямо из игры, со своим цветом. Выключи, и будет обычный седан', state.myCar, SETTERS.myCar)
         local text, color = hud.cosmo.status()
         ui.value('Сейчас', nil, text, color)
@@ -267,8 +271,12 @@ local function drawSpeedo(state)
         ui.value('Твоя машина', nil, text, color)
         return
     end
-    if kind ~= 'cosmo' then return end
-    local fx = slide('Сила эффектов', 'Полосы, камни и цвета вокруг экрана. На 0 останется одна приборка, это легче для видеокарты', state.cosmoFx, 0, 100, 5, '%d%%', SETTERS.cosmoFx)
+    if not state.speedoFx then
+        local text, color = hud.cosmo.status()
+        ui.value('Сейчас', nil, text, color)
+        return
+    end
+    local fx = slide('Сила эффектов', 'Насколько яркие полосы, камни и цвета вокруг экрана', state.cosmoFx, 0, 100, 5, '%d%%', SETTERS.cosmoFx)
     local dense = slide('Плотность эффектов', 'Меньше: прозрачные и светятся. Больше: яркие, но сильнее закрывают игру', state.cosmoDense, 0, 100, 5, '%d%%', SETTERS.cosmoDense)
     local text, color = hud.cosmo.status()
     ui.value('Сейчас', nil, text, color)

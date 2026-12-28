@@ -4,6 +4,8 @@
 local G = ...
 local draw = G.load('hud/cosmo_draw', { file = 'cosmo.bin', round = { nebula = 'all' },
     order = { 'nebula', 'galaxy', 'dash', 'light', 'mask', 'rocks', 'ship', 'fire', 'text' } })
+local lens = G.load('hud/lens')
+local springs = G.load('hud/springs')
 local floor, max, min, abs, exp, pow = math.floor, math.max, math.min, math.abs, math.exp, math.pow
 local sin, cos, atan2, sqrt, random, PI = math.sin, math.cos, math.atan2, math.sqrt, math.random, math.pi
 
@@ -15,11 +17,11 @@ local TOP = 650
 local CALM = 480 -- выше не поднимаемся, пока предел машины не известен: вдруг она едет вдвое быстрее
 
 -- roll и tumble сколько накувыркались камни, top предел машины, warp 0..1 сила эффектов, hyper 0..1 предел, flash короткая вспышка, red тормоз, bend и bank поворот, thrust двигатели,
--- left и right лампы поворотников, escort сколько секунд назад стартовала пара истребителей, way пройденный путь
+-- lens камера игры, springs толчки, left и right лампы поворотников, escort сколько секунд назад стартовала пара истребителей, way пройденный путь
 local S
 function scene.reset()
     S = { t = S and S.t or 0, roll = S and S.roll or 0, tumble = S and S.tumble or 0, v = 0, u = 0, top = S and S.top or TOP, acc = 0, way = S and S.way or 0, warp = 0, hyper = 0, flash = 0, red = 0, bend = 0, bank = 0,
-        thrust = 0.12, left = 0, right = 0, blink = 0, zone = 0, escort = 99 }
+        thrust = 0.12, left = 0, right = 0, blink = 0, zone = 0, escort = 99, k = 0, lean = 0, lens = S and S.lens or lens.new(), springs = springs.new(true) }
     scene.S, scene.debris = S, {}
 end
 
@@ -49,7 +51,7 @@ local function launch()
     local r, x, y = random(), nil, nil
     local d = { u = 0, rock = random() < 0.17, fx = between(-0.07, 0.07), fy = between(-0.035, 0.035), speed = between(0.75, 1.25),
         kind = random() < 0.45 and 0 or random() < 0.6 and 1 or 2, size = between(0.55, 1.25), frame = between(0, 16),
-        spin = between(-1.5, 1.5), angle = between(0, 6), hue = random() }
+        spin = between(-1.5, 1.5), angle = between(0, 6), hue = random(), fromX = S.lens.turnX, fromY = S.lens.turnY }
     if r < 0.32 then
         y = between(0.38, 1.02)
         d.x1, d.y1, d.x2, d.y2, d.x3, d.y3 = 0.95, 0.80, 1.04, y, 1.22, y
@@ -67,8 +69,9 @@ local function launch()
 end
 
 local emit = 0
--- car: { speed, top предел этой машины, known знаем ли его, left, right } и показатели для цифр, keys: { gas, brake, steer }, fx: сила эффектов 0..1.
-function scene.step(dt, car, keys, fx)
+-- car: { speed, top предел этой машины, known знаем ли его, left, right, sight камера игры } и показатели для цифр, keys: { gas, brake, steer },
+-- fx: сила эффектов 0..1, w и h экран.
+function scene.step(dt, car, keys, fx, _, w, h)
     dt = min(dt, 0.05)
     if dt <= 0 then return end
     local function toward(speed) return min(1, dt * speed) end
@@ -85,6 +88,9 @@ function scene.step(dt, car, keys, fx)
     local both = car.left and car.right
     local turn = both and 0 or car.right and 1 or car.left and -1 or 0
     local k = part(S.u / TOP)
+    lens.step(S.lens, dt, car.sight, w or 16, h or 9)
+    S.k, S.lean = k, S.lean + (clamp(S.acc, -1.6, 1.2) - S.lean) * toward(7)
+    springs.step(S.springs, dt, S, car, keys, gas, brake)
     S.roll, S.tumble = S.roll + dt * (3 + 5 * k), S.tumble + dt * (1.5 + 4 * k)
     if k > 0 then S.way = S.way + dt * (0.03 + 0.5 * pow(k, 1.05)) * part(S.v / 18) end
     S.red = S.red + ((brake and S.v > 2 and 1 or 0) - S.red) * toward(7)
@@ -100,7 +106,7 @@ function scene.step(dt, car, keys, fx)
     if zone > S.zone and zone < 5 then S.flash = max(S.flash, 0.28) end
     if gas and before < 3 and S.v >= 3 then S.flash = max(S.flash, 0.45) end
     S.escort = S.escort + dt
-    if S.u > 540 and was <= 540 and S.escort > 12 then S.flash, S.escort = 1, 0 end
+    if S.u > 540 and was <= 540 and S.escort > 12 then S.flash, S.escort, S.escortX, S.escortY = 1, 0, S.lens.turnX, S.lens.turnY end
     S.zone = zone
     S.blink = (turn ~= 0 or both) and S.blink + dt * 1.35 or 0
     local lamp = (turn ~= 0 or both) and 0.5 - 0.5 * cos(S.blink * PI * 2) or 0
@@ -150,7 +156,7 @@ local function field(count, seed, place)
     end
     return list
 end
-local near = field(20, 301, function(r, i) return (i % 2 == 1 and 1 or -1) * (0.62 + r() * 0.75), -0.62 + r() * 1.25 end) -- по краям экрана
+local near = field(34, 301, function(r, i) return (i % 2 == 1 and 1 or -1) * (0.62 + r() * 0.75), -0.62 + r() * 1.25 end) -- по краям экрана
 local inside = field(22, 701, function(r) -- за стеклом приборки
     local a = r() * 6.28
     return cos(a) * (0.5 + r() * 1.2), sin(a) * (0.3 + r() * 0.5)
@@ -193,21 +199,26 @@ local function effects(w, h, at, fx, dense, zones)
         for _, z in ipairs(zones) do if x + r > z[1] and x - r < z[3] and y + r > z[2] and y - r < z[4] then rest = min(rest, z == map and 0.15 or 0.4) end end
         return rest
     end
-    for _, o in ipairs(near) do
-        local z = 1 - fract(o.z + S.way * 0.95)
-        local d = 0.2 + z * 2.4
-        local dx, dy = o.x / d, o.y / d
-        local x, y, r = w * 0.5 + dx * h * 0.5, h * 0.47 + dy * h * 0.5, min(0.4, (0.07 + 0.13 * o.size) / d * (0.8 + 0.5 * k)) * h
-        if x > -r and x < w + r and y > -r and y < h + r then
-            local edge = max(abs(x / w - 0.5), abs(y / h - 0.5)) * 2
-            local ax, ay = (x / w - at.x) * 1.1, y / h - at.y
-            local a = smooth(0.66, 0.92, edge) * seen * (0.15 + 0.85 * smooth(0.16, 0.3, sqrt(ax * ax + ay * ay)))
-            a = a * over(x / w, y / h, r / h / 2)
-            local angle = o.angle + S.t * 0.3 * o.spin
-            local way, L = atan2(dy, dx) - angle, min(0.45, (0.04 + 0.42 * k) * sqrt(dx * dx + dy * dy) * h * 0.03 / r)
-            draw.sprite(0, x, y, r * 2, r * 2, angle, rockCell(o.kind, o.frame + S.roll * o.spin), 1.2, 1.2, 1.25, a, cos(way) * L, sin(way) * L)
-            if o.kind == 1 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 1, 0.3, 0.05, a * 0.28, 0, 0, dense)
-            elseif o.kind == 2 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 0.1, 0.55, 1, a * 0.28, 0, 0, dense) end
+    local L, zoom = S.lens, S.lens.focal * h / 2
+    for _, o in ipairs(near) do -- камни висят вдоль дороги, спереди и сзади: повернул камеру, и они уезжают вбок
+        local X, Y, depth = lens.near(L, (1 - 2 * fract(o.z + S.way * 0.55)) * 3, 1, o.x, -o.y)
+        if depth > 0.22 then
+            local dx, dy = X / depth * zoom, -Y / depth * zoom
+            local x, y, r = w * 0.5 + dx, h * 0.5 + dy, min(0.4, (0.07 + 0.13 * o.size) / depth * L.focal * (0.8 + 0.5 * k)) * h * 0.5
+            if x > -r and x < w + r and y > -r and y < h + r then
+                local edge = max(abs(x / w - 0.5), abs(y / h - 0.5)) * 2
+                local ax, ay = (x / w - at.x) * 1.1, y / h - at.y
+                local a = smooth(0.66, 0.92, edge) * smooth(0.22, 0.34, depth) * smooth(3, 2.4, depth) * seen * (0.15 + 0.85 * smooth(0.16, 0.3, sqrt(ax * ax + ay * ay)))
+                a = a * over(x / w, y / h, r / h / 2)
+                local angle = o.angle + S.t * 0.3 * o.spin
+                local vx, vy = x - L.x * w, y - L.y * h -- вперёд разлетаются от точки, куда едем, а вбок летят все в одну сторону
+                local far = sqrt(vx * vx + vy * vy)
+                if L.clear < 0.5 then vx, vy, far = 1, 0, h end
+                local way, long = atan2(vy, vx) - angle, min(0.45, (0.04 + 0.42 * k) * min(far, h * 2) * 0.045 / r)
+                draw.sprite(0, x, y, r * 2, r * 2, angle, rockCell(o.kind, o.frame + S.roll * o.spin), 1.2, 1.2, 1.25, a, cos(way) * long, sin(way) * long)
+                if o.kind == 1 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 1, 0.3, 0.05, a * 0.28, 0, 0, dense)
+                elseif o.kind == 2 then draw.sprite(4, x, y, r * 3.2, r * 3.2, 0, nil, 0.1, 0.55, 1, a * 0.28, 0, 0, dense) end
+            end
         end
     end
     -- пара истребителей обгоняет, когда до предела машины остаётся совсем немного
@@ -215,7 +226,8 @@ local function effects(w, h, at, fx, dense, zones)
         local u = S.escort / 3 - (side > 0 and 0.07 or 0)
         if u > 0 and u < 1 then
             local e = 1 - pow(1 - u, 2.6)
-            ship(w * (0.5 + side * (mix(0.74, 0.215, e) + 0.05 * sin(u * 5))), h * mix(1.02, 0.235, pow(e, 0.85)), w * mix(0.62, 0.01, e),
+            local sideways, lower = L.turnX - (S.escortX or L.turnX), L.turnY - (S.escortY or L.turnY)
+            ship(w * (0.5 + sideways * e + side * (mix(0.74, 0.215, e) + 0.05 * sin(u * 5))), h * (mix(1.02, 0.235, pow(e, 0.85)) + lower * e), w * mix(0.62, 0.01, e),
                 side * mix(-34, 8, smooth(0.1, 0.7, u)), 1, smooth(1, 0.86, u) * fx, dense)
         end
     end
@@ -223,7 +235,8 @@ local function effects(w, h, at, fx, dense, zones)
         local e = pow(d.u, 1.75)
         local i, x0, y0 = 1 - e, at.x + d.fx, at.y + d.fy
         local a, b, c = i * i * i, 3 * i * i * e, 3 * i * e * e
-        local x, y = a * x0 + b * d.x1 + c * d.x2 + e * e * e * d.x3, a * y0 + b * d.y1 + c * d.y2 + e * e * e * d.y3
+        -- улетая от приборки, искра всё больше остаётся в мире, а не на экране
+        local x, y = a * x0 + b * d.x1 + c * d.x2 + e * e * e * d.x3 + (L.turnX - d.fromX) * e, a * y0 + b * d.y1 + c * d.y2 + e * e * e * d.y3 + (L.turnY - d.fromY) * e
         a, b, c = 3 * i * i, 6 * i * e, 3 * e * e
         local vx, vy = (a * (d.x1 - x0) + b * (d.x2 - d.x1) + c * (d.x3 - d.x2)) * w, (a * (d.y1 - y0) + b * (d.y2 - d.y1) + c * (d.y3 - d.y2)) * h
         local way, fast = atan2(vy, vx), sqrt(vx * vx + vy * vy) * 1.75 * pow(d.u, 0.75) * d.speed * (0.34 + 0.85 * k)
@@ -351,8 +364,9 @@ local function cluster(w, h, at, car)
     draw.flush('SPRITE')
     draw.sheet(0, 0, 1800, 780)
     draw.flush('BODY')
-    ship(900 + S.bank * 1.5 + sin(S.t * 0.7) * 6, 404 - S.acc * 10 + sin(S.t * 1.3) * 5 + sin(S.t * 43) * S.warp * 1.5, 610 - 40 * S.acc - 30 * k,
-        S.bank + sin(S.t * 0.9) * 2.4, S.thrust, 1, 0)
+    local P = S.springs
+    ship(900 + S.bank * 3 + P.x * 0.5 + sin(S.t * 0.7) * 9 + sin(P.shake * 90) * P.shake * 14, 404 - S.acc * 22 + P.lift * 2.4 + P.up * 0.8 + sin(S.t * 1.3) * 7 + sin(S.t * 43) * S.warp * 1.8,
+        610 - 74 * S.acc - 30 * k, clamp(S.bank * 1.12 + P.pitch * 40 + sin(S.t * 0.9) * 3.4, -40, 40), min(1.5, S.thrust + P.pop * 0.6), 1, 0)
     draw.flush('SPRITE')
     digits(car, unit)
     draw.flush('TEXT')
@@ -375,6 +389,12 @@ function scene.paint(w, h, car, look)
     draw.const(9, zones[1][5] or MAP[5], CHAT[5], HUD[5], 1)
     if look.fx > 0.01 and look.clear > 0.01 then
         draw.const(10, 1, look.seen * look.clear, 0, 0)
+        local L = S.lens
+        local a, b, way, side, up, front = L.across, L.over, L.way, L.right, L.up, L.front
+        local function dot(x, y) return x[1] * y[1] + x[2] * y[2] + x[3] * y[3] end
+        draw.const(11, dot(side, a), -dot(side, b), dot(side, way), L.turnX % 1000)
+        draw.const(12, -dot(up, a), dot(up, b), -dot(up, way), 0)
+        draw.const(13, dot(front, a), -dot(front, b), dot(front, way), L.focal)
         effects(w, h, at, look.fx, look.dense, zones)
     end
     draw.const(10, at.w * w * 780 / 1800, look.seen, 0, 0)

@@ -50,49 +50,55 @@ float4 solid(float4 s) { return float4(s.rgb * s.a, s.a); } // картинки 
 
 //////////////////////////////////////////////////////////////// лепестки
 
-// Все одним вызовом: место, кувырок и смаз каждого считаются из его номера и того, сколько пролетели.
+// Все одним вызовом: место, кувырок и смаз каждого считаются из его номера и того, сколько пролетели. Лепестки висят в мире игры
+// вокруг камеры, в трёх кубах друг в друге: повернул камеру, и видишь другие. Метры, оси мира игры.
 float4 F0 : register(c0); // размер экрана, время, K
 float4 F1 : register(c1); // сколько пролетели по трём осям
 float4 F2 : register(c2); // скорость по трём осям, яркость
-float4 F3 : register(c3); // откуда летит, в долях экрана, и два своих времени: кувырок и поворот. На скорости они идут быстрее
+float4 F3 : register(c3); // откуда летит, в долях экрана, насколько эта точка видна, увеличение камеры
 float4 FQ[4] : register(c4);
 float4 FK : register(c8);
+float4 FC[3] : register(c9); // камера: вправо, вверх, вперёд
+float4 FO[3] : register(c12); // она же мгновение назад
+float4 FT : register(c15); // два своих времени: кувырок и поворот. На скорости они идут быстрее
 struct Petal { float4 p : POSITION; float2 q : TEXCOORD0; float4 c : TEXCOORD1; float3 f : TEXCOORD2; };
 Petal FLY(float4 s : POSITION, float2 c : TEXCOORD0) {
     float2 size = F0.xy, vp = F3.xy;
     float t = F0.z, k = F0.w, l = s.w < .30 ? 0. : s.w < .66 ? 1. : 2.;
-    float3 room_ = l < .5 ? float3(4.8, 3.4, 3.2) : l < 1.5 ? float3(13., 8.5, 8.) : float3(34., 20., 22.);
-    float n0 = l < .5 ? .42 : l < 1.5 ? 1.1 : 3.2, w = frac(s.w * 91.7), w2 = frac(s.w * 517.3);
-    float3 p = frac((s.xyz * room_ * float3(7.3, 5.1, 3.7) + F1.xyz) / room_) * room_;
-    p.xy -= room_.xy * .5;
-    p.z += n0;
+    float cube = l < .5 ? 7. : l < 1.5 ? 21. : 63., n0 = l < .5 ? .76 : l < 1.5 ? 2. : 5.8, w = frac(s.w * 91.7), w2 = frac(s.w * 517.3);
+    float3 mid = FC[2].xyz * cube * .39; // куб сдвинут туда, куда смотрим
+    float3 p = (frac((s.xyz * cube * float3(7.3, 5.1, 3.7) + F1.xyz - mid) / cube) - .5) * cube;
+    float edge = length(p) / cube * 2.; // у стенок куба гаснут, и не видно, как они перескакивают
     // лист не падает прямо, его водит из стороны в сторону
-    p.xy += (1. - .72 * k) * float2(sin(t * (1.1 + w) + w * 40.) + .4 * sin(t * (2.3 + w2) + w * 9.), .45 * cos(t * (1.9 + w * .9) + w * 70.)) * (.12 + .16 * w) * (l + 1.) * .7;
-    float ar = size.x / size.y, f = 1.05, half_ = size.y * .5;
-    float3 b = p - F2.xyz * .024 * (.7 + .6 * w);
-    float2 a1 = p.xy * f / p.z, a0 = b.xy * f / max(b.z, .16), d = (a1 - a0) * half_;
-    float L = length(d), sz = (l < .5 ? .036 : l < 1.5 ? .080 : .155) * (.60 + .75 * w2), r = min(max(sz * f / p.z * half_, 1.), size.y * .052);
+    p += mid + (1. - .72 * k) * float3(sin(t * (1.1 + w) + w * 40.) + .4 * sin(t * (2.3 + w2) + w * 9.), cos(t * (1.3 + w2) + w * 21.), .45 * cos(t * (1.9 + w * .9) + w * 70.)) * (.12 + .16 * w) * (l + 1.) * 1.2;
+    float3 b = p - F2.xyz * .016 * (.7 + .6 * w);
+    p = float3(dot(p, FC[0].xyz), dot(p, FC[1].xyz), dot(p, FC[2].xyz));
+    b = float3(dot(b, FO[0].xyz), dot(b, FO[1].xyz), dot(b, FO[2].xyz));
+    float ar = size.x / size.y, f = F3.w, half_ = size.y * .5, z = max(p.z, .05);
+    float2 a1 = p.xy * f / z, a0 = b.xy * f / max(b.z, .28), d = (a1 - a0) * half_;
+    float L = length(d), sz = (l < .5 ? .036 : l < 1.5 ? .080 : .155) * (.60 + .75 * w2), r = min(max(sz * f / z * half_, 1.), size.y * .052);
     float2 e = L > .01 ? d / max(L, .01) : float2(0., 1.), side = float2(-e.y, e.x);
     float ln = min(L, size.y * .24) * smoothstep(.10, .45, k); // на скорости картинка вытягивается по ходу
-    float an = w * 40. + F3.w * (w - .5) * 2.6, sn, cs;
+    float an = w * 40. + FT.y * (w - .5) * 2.6, sn, cs;
     sincos(an, sn, cs);
     float2 g = float2(c.x * cs - c.y * sn, c.x * sn + c.y * cs);
     float2 P = a1 * half_ - e * ln * .5 + side * dot(g, side) * r + e * dot(g, e) * (r + ln * .5);
-    float2 px = vp * size + float2(P.x, -P.y), uv = px / size;
-    float fog = smoothstep(n0 + room_.z, n0 + room_.z * .72, p.z) * smoothstep(n0 * .95, n0 * 1.7, p.z);
+    float2 px = .5 * size + float2(P.x, -P.y), uv = px / size;
+    float fog = smoothstep(1., .72, edge) * smoothstep(n0 * .95, n0 * 1.7, p.z);
     float en = lerp(1., r * 1.8 / (ln + r * 1.8), .80), rest = 1.;
     [unroll] for (int j = 0; j < 4; j++) {
         float2 o = abs(float2(uv.x, 1. - uv.y) - FQ[j].xy) - FQ[j].zw;
         rest = min(rest, lerp(FK[j], 1., smoothstep(-.02, .05, max(o.x, o.y))));
     }
-    float ctr = lerp(.55, 1., smoothstep(.05, .42, length((uv - vp) * float2(ar, 1.))));
+    float ctr = lerp(1., lerp(.55, 1., smoothstep(.05, .42, length((uv - vp) * float2(ar, 1.)))), F3.z);
     Petal v;
-    v.p = float4((px.x - .5) / size.x * 2. - 1., 1. - (px.y - .5) / size.y * 2., .5, 1.);
+    float seen = fog * en * F2.w * ctr * rest * (l < .5 ? .80 : 1.);
+    v.p = seen > .003 ? float4((px.x - .5) / size.x * 2. - 1., 1. - (px.y - .5) / size.y * 2., .5, 1.) : float4(-3., -3., .5, 1.); // чего не видно, то не рисуем
     v.q = c * .5 + .5;
     // который лепесток, кадр кувырка, насколько размыт: близкие и быстрые мягче
-    v.f = float3(floor(w * 3.999), (F3.z * (.55 + .9 * w) * 1.1 + w2 * 8.) * 2.8,
-        clamp(log2(max(1., 64. / r)) - .2 + (l < .5 ? 3.2 * smoothstep(1.6, .45, p.z) : 0.) + .6 * ln / (r + 1.), 0., 5.));
-    v.c = float4(lerp(float3(1., .90, .95), float3(1.06, 1.03, 1.02), w), fog * en * F2.w * ctr * rest * (l < .5 ? .80 : 1.));
+    v.f = float3(floor(w * 3.999), (FT.x * (.55 + .9 * w) * 1.1 + w2 * 8.) * 2.8,
+        clamp(log2(max(1., 64. / r)) - .2 + (l < .5 ? 3.2 * smoothstep(2.9, .8, p.z) : 0.) + .6 * ln / (r + 1.), 0., 5.));
+    v.c = float4(lerp(float3(1., .90, .95), float3(1.06, 1.03, 1.02), w), seen);
     return v;
 }
 float4 PETAL(float2 q : TEXCOORD0, float4 c : TEXCOORD1, float3 f : TEXCOORD2) : COLOR {

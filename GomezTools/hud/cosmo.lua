@@ -186,6 +186,59 @@ local function read(id)
     car.hp, car.maxHp = known.hp or getCarHealth(id), math.max(known.maxHp or 1000, own.hp or 0)
 end
 
+-- Камера игры: снег, лепестки и космос вокруг экрана живут в мире, см. lens.lua. Чего игра не говорит, без того обойдёмся:
+-- тогда камера как будто всё время сзади машины.
+local sight = { at = { 0, 0, 0 }, front = { 0, 1, 0 }, car = { 0, 0, 0 }, move = { 0, 0, 0 }, focal = 1.9 }
+local blind, misses, focalAt = false, 0, 0 -- blind: камеру прочитать нельзя, больше не пробуем
+local function put(to, x, y, z)
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    if not (x and y and z and math.abs(x) < 1e6 and math.abs(y) < 1e6 and math.abs(z) < 1e6) then error('не числа', 0) end -- сюда же и nan
+    to[1], to[2], to[3] = x, y, z
+end
+
+-- Насколько картинка игры крупнее, чем при угле в 90 градусов: меряем по точке впереди и точке чуть выше неё.
+local function measure(h, clock)
+    if clock < focalAt or not convert3DCoordsToScreen then return end
+    focalAt = clock + 0.4
+    local at, to = sight.at, sight.front
+    local x, y, z = at[1] + to[1] * 20, at[2] + to[2] * 20, at[3] + to[3] * 20
+    local flat = math.sqrt(to[1] * to[1] + to[2] * to[2])
+    if flat < 0.5 then return end
+    local _, y1 = convert3DCoordsToScreen(x, y, z) -- вверх от взгляда камеры, а не вверх вообще
+    local _, y2 = convert3DCoordsToScreen(x - to[1] * to[3] / flat * 3, y - to[2] * to[3] / flat * 3, z + flat * 3)
+    local focal = tonumber(y1) and tonumber(y2) and (y1 - y2) / (h / 2) / (3 / 20)
+    if focal and focal > 0.8 and focal < 6 then sight.focal = focal end
+end
+
+local function watch(id, h, clock)
+    put(sight.car, getCarCoordinates(id))
+    if car.speed > 4 then put(sight.move, getCarSpeedVector(id)) else put(sight.move, 0, 0, 0) end -- стоя она дрожит и направления не имеет
+    put(sight.at, getActiveCameraCoordinates())
+    local x, y, z = getActiveCameraPointAt()
+    x, y, z = x - sight.at[1], y - sight.at[2], z - sight.at[3]
+    local n = math.sqrt(x * x + y * y + z * z)
+    if not (n > 0.001) then error('никуда не смотрит', 0) end
+    put(sight.front, x / n, y / n, z / n)
+    measure(h, clock)
+end
+
+-- Всё, что о машине знает только сама игра.
+local function feel(id, h, clock)
+    car.air = isCarInAirProper and isCarInAirProper(id) or false
+    if not blind then -- не вышло в одном кадре: остаётся то, что было в прошлом
+        local ok, why = pcall(watch, id, h, clock)
+        misses = ok and 0 or misses + 1
+        if ok then car.sight = sight elseif misses >= 60 then
+            blind, car.sight = true, nil
+            U.log('спидометр: камеру игры не прочитать, эффекты без неё: ' .. tostring(why))
+        end
+    end
+    local heading = getCarHeading and math.rad(tonumber(getCarHeading(id)) or 0)
+    local move = sight.move
+    local along = heading and -math.sin(heading) * move[1] + math.cos(heading) * move[2] or 0
+    car.back = car.sight and along < -0.3 * math.sqrt(move[1] * move[1] + move[2] * move[2]) or false
+end
+
 local function press()
     keys.gas, keys.brake = isButtonPressed(PLAYER_HANDLE, GAS), isButtonPressed(PLAYER_HANDLE, BRAKE)
     keys.steer = U.clamp((tonumber((getPadState(PLAYER_HANDLE, STEER))) or 0) / 128, -1, 1)
@@ -257,8 +310,9 @@ function look()
         return U.clamp(tonumber(held and held[1] == field and held[2] or cfg.cosmo[field]) or usual, 0, 100) / 100
     end
     local my = mine()
+    local around = cfg.speedoFx ~= false -- без эффектов остаётся одна приборка
     local size = cfg.smooth ~= false and U.clamp(tonumber(hud.shownSpeedo or cfg.speedo) or 100, 50, 200) / 100 or 1
-    return { size = size * (told.compact and 0.72 or 1), fx = value('fx', 100), dense = value('dense', 35), power = my and my.power, seen = seen, clear = clear, map = told.map }
+    return { size = size * (told.compact and 0.72 or 1), fx = around and value('fx', 100) or 0, dense = value('dense', 35), power = my and my.power, seen = seen, clear = around and clear or 0, map = told.map }
 end
 
 -- Что ответила видеокарта. Игра свёрнута или картинки ещё грузятся: это не отказ, просто ждём.
@@ -305,10 +359,14 @@ local function draw()
         scene.reset()
         return
     end
-    if id then read(id) end
+    local w, h = getScreenResolution()
+    if id then
+        read(id)
+        feel(id, h, clock)
+    end
     photo(id, clock)
     local settings = look()
-    scene.step(gap, car, keys, settings.fx, settings)
+    scene.step(gap, car, keys, settings.fx, settings, w, h)
     trial(true)
     if settle(scene.draw.frame(function(w, h) scene.paint(w, h, car, settings) end)) then
         G.blur.again() -- меню открыто: мы под его размытым фоном, как и вся игра
@@ -368,6 +426,12 @@ end
 -- Сила снега или лепестков.
 function cosmo.setPower(kind, value)
     cfg[kind].power = value
+    G.store.save()
+end
+
+-- Рисовать ли что-то вокруг приборки. Одно на все виды.
+function cosmo.setAround(value)
+    cfg.speedoFx = value
     G.store.save()
 end
 

@@ -1,4 +1,4 @@
-# 1.17
+# 1.18
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -35,6 +35,7 @@ GomezTools/core/playtime.lua
 GomezTools/core/post.lua
 GomezTools/core/report.lua
 GomezTools/core/restart.lua
+GomezTools/core/roots.lua
 GomezTools/core/snow.lua
 GomezTools/core/store.lua
 GomezTools/core/theme.lua
@@ -70,6 +71,7 @@ GomezTools/hud/arz/ArzBridge.lua
 GomezTools/hud/arz/ArzHudDevTools.lua
 GomezTools/hud/arz/ArzOnline.lua
 GomezTools/hud/carbase.lua
+GomezTools/hud/carbody.lua
 GomezTools/hud/cars.lua
 GomezTools/hud/cars.txt
 GomezTools/hud/cars_page.lua
@@ -93,11 +95,13 @@ GomezTools/hud/dials.lua
 GomezTools/hud/frames.lua
 GomezTools/hud/handling.lua
 GomezTools/hud/init.lua
+GomezTools/hud/lens.lua
 GomezTools/hud/online.lua
 GomezTools/hud/page.lua
 GomezTools/hud/sakura.bin
 GomezTools/hud/sakura_scene.lua
 GomezTools/hud/sakura_shaders.txt
+GomezTools/hud/springs.lua
 GomezTools/hud/weapons.lua
 GomezTools/hud/winter.bin
 GomezTools/hud/winter_scene.lua

@@ -11,6 +11,9 @@ float4 HB : register(c4); // приборка: середина и полови�
 float4 Q[4] : register(c5); // места, где эффекты уступают: левый верх, правый низ в долях экрана
 float4 QK : register(c9); // насколько там остаётся эффектов
 float4 WN : register(c10); // x: высота приборки в пикселях, y: насколько всё видно
+float4 GR : register(c11); // куда смотрит камера, если мерить от пути машины (вправо, вниз, вперёд): её право и сколько экранов она прокрутила вбок,
+float4 GD : register(c12); // её низ,
+float4 GF : register(c13); // её перёд и увеличение
 #define R A.xy
 #define T A.z
 #define D A.w
@@ -64,6 +67,14 @@ float3 pal(float x) {
     r = lerp(r, d, smoothstep(2., 3., q));
     r = lerp(r, e, smoothstep(3., 4., q));
     return lerp(r, a, smoothstep(4., 5., q));
+}
+
+// Куда смотрит точка экрана p, если развернуть мир вокруг пути машины на плоскость: середина это куда едем, край бесконечности позади.
+// Углы так не искажаются, поэтому звезда остаётся круглой, куда ни поверни камеру. z: во сколько раз здесь мельче, чем в середине.
+float3 along(float2 p) {
+    float3 to = GR.xyz * p.x + GD.xyz * p.y + GF.xyz * (.5 * GF.w);
+    float n = length(to), z = 2. * n / max(n + to.z, n * .002);
+    return float3(to.xy / n * z * .5 * GF.w, z * pow(.5 * GF.w / n, 1.5));
 }
 
 // звёзды навстречу: точки на месте, длинные следы на скорости
@@ -130,25 +141,27 @@ float4 EFFECTS(float4 a : TEXCOORD0, float2 vp : VPOS) : COLOR {
     float2 p = (uv - .5) * float2(as, -1.);
     float M = pow(abs(pow(abs(p.x) / (as * .5), 2.6) + pow(abs(p.y) / .5, 2.6)), 1. / 2.6);
     float r0 = lerp(1.02, .55, W) - .05 * FL - .05 * ac, e = smoothstep(r0, r0 + .60, M); // насколько здесь видно полёт
-    float wave = .5 + .5 * sin(uv.x * 9. + T * .7 + D * 7.), bh = .050 + .022 * wave + .022 * K + .02 * ac, mid = (uv.x - .5) / .16;
+    float side = uv.x - GR.w; // узор снизу и его цвета тоже стоят в мире, а не на экране
+    float wave = .5 + .5 * sin(side * 9. + T * .7 + D * 7.), bh = .050 + .022 * wave + .022 * K + .02 * ac, mid = (uv.x - .5) / .16;
     float bm = (exp(-yb / bh) + .16 * (1. - smoothstep(0., .30, yb))) * (1. - .70 * exp(-mid * mid) * smoothstep(0., .06, yb)); // свечение снизу
     float lamp = (TL * exp(-uv.x * as / .045) + TR * exp(-(1. - uv.x) * as / .045)) * (1. - smoothstep(.1, .75, yb)); // поворотники
     float4 o = 0;
     [branch] if (max(max(e, bm), lamp) > .002) {
         float dt = dith(vp), hm = lerp(.45, 1., smoothstep(-.03, .10, box(uv, HB, as))), mm = 1.;
         [unroll] for (int j = 0; j < 4; j++) mm = min(mm, lerp(QK[j], 1., smoothstep(-.01, .08, box(uv, Q[j], as))));
-        float2 q = p - float2(BN * .10, -.03);
-        float an = atan2(q.y, q.x), round_ = .5 * q.y / (length(q) + 1e-4); // цвет по кругу, без скачка слева, где угол начинается заново
+        float3 go = along(p);
+        float2 q = go.xy;
+        float an = atan2(p.y, p.x), round_ = .5 * q.y / (length(q) + 1e-4); // цвет по кругу, без скачка слева, где угол начинается заново
         float3 c = 0;
 
         [branch] if (e > .002) {
-            float px = 1.1 / R.y, L = .03 + .34 * W + .32 * HY + .35 * FL + .10 * ac;
+            float px = 1.1 / R.y * go.z, L = .03 + .34 * W + .32 * HY + .35 * FL + .10 * ac;
             float3 st = (stars(q, L, px, .26, 58.) + stars(q * 1.31 + .017, L * .7, px * .75, .22, 97.) * .6);
             st *= lerp(float3(.75, .88, 1.), pal(round_ + .5) * 1.9, .55) * (.75 + .45 * HY + .7 * FL);
             c = st * e * (.35 + .65 * e) * (.25 * smoothstep(0., .06, K) + W) * hm;
             float cloud = pow(e, 2.4) * (smoothstep(.02, .30, K) * .6 + W * .5) * (.80 + .35 * HY + .5 * FL);
             [branch] if (cloud > .001) {
-                float2 fw = float2(1. / R.y, 1. / R.y);
+                float2 fw = go.z / R.y;
                 float3 nb = tun(q, fw, 2., 3.4, .06 + .12 * W, .13, dt) * .75 + tun(q, fw, 3., 6.2, .08 + .14 * W, .57, dt) * .45;
                 c += lerp(nb, dot(nb, .33) * pal(round_) * 2.6, .5) * cloud * hm;
             }
@@ -156,11 +169,11 @@ float4 EFFECTS(float4 a : TEXCOORD0, float2 vp : VPOS) : COLOR {
 
         // нижняя треть: живые цвета, их подхватит подсветка монитора
         [branch] if (bm > .001) {
-            float2 fu = float2(uv.x * 1.6 + T * .018 * (1. + 3. * K), yb * 1.5 - T * .05 - D * .6), gx = float2(1.6 / R.x, 0.), gy = float2(0., 1.5 / R.y);
+            float2 fu = float2(side * 1.6 + T * .018 * (1. + 3. * K), yb * 1.5 - T * .05 - D * .6), gx = float2(1.6 / R.x, 0.), gy = float2(0., 1.5 / R.y);
             float2 s1 = float2(.55, .35), s2 = float2(.9, .6);
             float f1 = lin(tex2Dgrad(tN, fu * s1 + .2, gx * s1, gy * s1).rgb).r + lin(tex2Dgrad(tN, fu * s2 + float2(.5, .1), gx * s2, gy * s2).rgb).b;
             f1 = .35 + 1.5 * smoothstep(0., .55, f1);
-            float3 bc = lerp(pal(uv.x * .95), pal(uv.x * .95 + .22), wave);
+            float3 bc = lerp(pal(side * .95), pal(side * .95 + .22), wave);
             bc = lerp(bc, float3(1., .42, .04), saturate(TL * (1. - smoothstep(0., .55, uv.x)) + TR * smoothstep(.45, 1., uv.x)) * .95);
             bc = lerp(bc, float3(1., .03, .05), RD * .92);
             c += bc * bm * f1 * (.42 + .42 * K + .25 * ac + .40 * max(max(TL, TR), RD)) * .80 * hm;

@@ -4,38 +4,41 @@
 -- цифры dials.lua. Места приборки в её единицах, 1800 x 780.
 local G = ...
 local ffi = require 'ffi'
-local draw = G.load('hud/cosmo_draw', { file = 'sakura.bin', more = 'dials.bin', flakes = 1700,
+local draw = G.load('hud/cosmo_draw', { file = 'sakura.bin', more = 'dials.bin', flakes = 6000,
     order = { 'frame', 'mask', 'back', 'mid', 'near', 'bank', 'ripple', 'fan', 'lamp', 'petals', 'boughs', 'powder', 'text', 'sedan' },
     round = { mid = 'across', near = 'across', bank = 'across', ripple = 'across', powder = 'all' } })
 local shot = G.load('hud/carshot', draw)
+local lens = G.load('hud/lens')
+local springs = G.load('hud/springs')
+local body = G.load('hud/carbody', draw)
 local dials = G.load('hud/dials', draw, { ink = { 0.17, 0.03, 0.13 }, word = { 1, 0.88, 0.93 }, mark = { 1, 0.80, 0.88 }, off = { 0.95, 0.84, 0.90 },
     glow = { 1, 0.42, 0.66, 0.42 }, glowHot = { 1, 0.18, 0.16 }, low = { 1, 0.66, 0.80 }, amber = { 1, 0.72, 0.42 }, hot = { 1, 0.20, 0.22 },
     car = { 1, 0.72, 0.82 }, pump = { 1, 0.84, 0.70 }, door = { 0.62, 1, 0.82 }, lamp = { 0.72, 0.90, 1 }, engine = { 1, 0.78, 0.45 },
     rim = { 1, 0.82, 0.72, 0.45 }, bed = { 0.17, 0.04, 0.13 }, plate = { 0.24, 0.07, 0.18, 0.78 }, hp = { 1, 0.55, 0.72 }, fuel = { 1, 0.78, 0.56 } })
-local floor, max, min, abs, exp, pow, log = math.floor, math.max, math.min, math.abs, math.exp, math.pow, math.log
+local floor, max, min, abs, exp, pow, log, sqrt = math.floor, math.max, math.min, math.abs, math.exp, math.pow, math.log, math.sqrt
 local sin, cos, atan2, PI = math.sin, math.cos, math.atan2, math.pi
 
 local scene = { draw = draw, shot = shot }
 
--- Сила лепестков и ветра: сколько лепестков, ветвей у краёв, облаков пыльцы, сила дымки, струй ветра, бокового ветра
+-- Сила лепестков и ветра: сколько лепестков (они вокруг камеры со всех сторон, на экране примерно каждый четвёртый), ветвей у краёв, облаков пыльцы, сила дымки, струй ветра, бокового ветра
 local POWER = {
-    light  = { petals = 200,  boughs = 0,  clouds = 3, sheet = 0.35, wisp = 0.25, side = 0.5 },
-    mid    = { petals = 700,  boughs = 6,  clouds = 6, sheet = 0.70, wisp = 0.60, side = 0.9 },
-    strong = { petals = 1700, boughs = 10, clouds = 9, sheet = 1,    wisp = 1,    side = 1.3 },
+    light  = { petals = 750,  boughs = 0,  clouds = 5,  sheet = 0.35, wisp = 0.25, side = 0.9 },
+    mid    = { petals = 2500, boughs = 10, clouds = 9,  sheet = 0.70, wisp = 0.60, side = 1.6 },
+    strong = { petals = 6000, boughs = 16, clouds = 14, sheet = 1,    wisp = 1,    side = 2.3 },
 }
 
 -- k скорость в долях предела этой машины, wind сила ветра, heat близко к пределу, red тормоз, flash вспышка и burst сколько
 -- секунд назад она была, bend поворот, left и right поворотники, cap сколько лепестков на крыше, fan насколько раскрыты веера,
--- way путь для пейзажа, far путь навстречу, wheel сколько накрутили колёса, show насколько появилась машина, top её предел,
+-- way путь для пейзажа, road путь навстречу в метрах, lens камера игры, springs подвеска, wheel сколько накрутили колёса, show насколько появилась машина, top её предел,
 -- swing фонарики: { угол, скорость } слева и справа.
 -- spin, turn, fall, wave, breeze: своё время у того, что на ходу идёт иначе, без него фаза прыгала бы от каждого км/ч
 local S
 function scene.reset()
     local old = S or {}
     S = { t = old.t or 0, v = 0, k = 0, acc = 0, wind = 0, heat = 0, red = 0, flash = 0, burst = 9, bend = 0, left = 0, right = 0, blink = 0,
-        cap = 1, fan = 0, show = 0, top = old.top or 650, way = old.way or 0, far = old.far or 0, wheel = 0, lean = 0, gust = 0.5,
+        cap = 1, fan = 0, show = 0, top = old.top or 650, way = old.way or 0, road = old.road or 0, wheel = 0, lean = 0, gust = 0.5,
         swing = { { 0, 0 }, { 0, 0 } }, spin = old.spin or 0, turn = old.turn or 0, fall = old.fall or 0, wave = old.wave or 0, breeze = old.breeze or 0,
-        fly = old.fly or { 0, 0, 0 }, speed = { 0, 0, 0 } }
+        fly = old.fly or { 0, 0, 0 }, speed = { 0, 0, 0 }, lens = old.lens or lens.new(), springs = springs.new() }
     scene.S = S
 end
 
@@ -56,8 +59,8 @@ local function petalCell(frame) return piece(frame % 8 / 8, floor(frame / 8) % 4
 ----------------------------------------------------------------------- время
 
 -- car: { speed, top предел этой машины, known знаем ли его, left, right, view снимок машины, spare какую запасную картинку
--- показать без него }, keys: { gas, brake, steer }
-function scene.step(dt, car, keys, fx, look)
+-- показать без него, sight камера игры, back едет ли назад }, keys: { gas, brake, steer }, w и h экран
+function scene.step(dt, car, keys, fx, look, w, h)
     dt = min(dt, 0.05)
     if dt <= 0 then return end
     local function toward(speed) return min(1, dt * speed) end
@@ -83,7 +86,8 @@ function scene.step(dt, car, keys, fx, look)
     S.red = S.red + ((brake and S.v > 2 and 1 or 0) - S.red) * toward(7)
     S.bend = S.bend + (keys.steer * part(S.v / 90) - S.bend) * toward(1.5)
     local pass = S.v < 1 and 0 or 0.06 + 0.94 * k
-    S.way, S.wheel = S.way + dt * pass, S.wheel + dt * pass * 34
+    if car.back then pass = -pass end
+    S.way = S.way + dt * pass
     S.spin, S.turn, S.fall = S.spin + dt * (1 + 1.6 * k), S.turn + dt * (1 + k), S.fall + dt * (1 - 0.8 * k)
     S.wave, S.breeze = S.wave + dt * (2.5 + 8 * k), S.breeze + dt * (1.7 + 3 * k)
     S.cap = S.cap + ((S.v > 8 and -0.35 or 1.02) - S.cap) * toward(S.v > 8 and 0.5 + 1.6 * k or 0.35)
@@ -101,10 +105,15 @@ function scene.step(dt, car, keys, fx, look)
         one[1] = clamp(one[1] + one[2] * dt, -0.9, 0.9)
     end
     -- стоя лепестки падают и кружат, на ходу несутся навстречу
-    local V = S.v < 1 and 0 or 2.2 + 23 * pow(k, 0.85)
-    S.speed[1], S.speed[2], S.speed[3] = (0.35 + 0.55 * S.gust) * power.side + S.bend * V * 0.35, -0.62 - 0.18 * S.gust, -V * (1 + 0.10 * S.gust) - 0.30
-    for i = 1, 3 do S.fly[i] = S.fly[i] + S.speed[i] * dt end
-    S.far = S.far + dt * V / 23
+    local V, L, side = 4 * smooth(0, 15, S.v) + 41 * pow(k, 0.85), S.lens, (0.35 + 0.55 * S.gust) * power.side
+    lens.step(L, dt, car.sight, w or 16, h or 9)
+    local along = V * (1 + 0.10 * S.gust)
+    S.speed[1], S.speed[2], S.speed[3] = 0.8 * side - L.way[1] * along, 0.6 * side - L.way[2] * along, -1.1 - 0.32 * S.gust - L.way[3] * along
+    for i = 1, 3 do S.fly[i] = S.fly[i] + S.speed[i] * dt - L.moved[i] end
+    S.road = S.road + dt * V
+    if S.burst - dt <= 0 then S.burstX, S.burstY = L.turnX, L.turnY end -- откуда считать, на сколько вихрь отстал от камеры
+    springs.step(S.springs, dt, S, car, keys, gas, brake)
+    S.wheel = S.wheel + dt * (pass * 34 + S.springs.spin * 16)
 end
 
 -------------------------------------------------------------- вокруг экрана
@@ -118,49 +127,75 @@ end
 -- Места, где лепестки уступают: мини-карта, чат, HUD. { слева, сверху, справа, снизу, сколько остаётся }
 local MAP, CHAT, HUD = { 0.02, 0.74, 0.21, 0.96, 0.10 }, { 0, 0, 0.33, 0.27, 0.25 }, { 0.80, 0, 1, 0.20, 0.25 }
 
-local swarm = ffi.new('float[36]')
+local swarm = ffi.new('float[64]')
 -- откуда выносит ветви: над головой и по бокам, на саму дорогу никогда
 local SIDES = { -1.12, -0.10, -2.02, -3.04, -1.44, -0.34, -1.70, -2.80, -0.62, -2.52 }
 
 local function weather(w, h, power, bright, zones, at)
-    local k, W = S.k, S.wind
-    local vx, vy, go = w * (0.5 - S.bend * 0.05), h * 0.44, 0.7 + 0.5 * S.gust + 0.8 * S.flash
+    local k, W, L = S.k, S.wind, S.lens
+    local go, zoom = 0.7 + 0.5 * S.gust + 0.8 * S.flash, L.focal * h / 2
     draw.partX, draw.partY = 1 / w, 1 / h
-    for i = 0, 5 do -- розовая дымка понизу: спокойная, почти не меняется
-        local x = fract(i / 6 + S.t * 0.004 + chance(i + 1, 3.3) * 0.1) * 1.4 - 0.2
-        local y, violet = 0.93 + 0.05 * sin(S.t * 0.21 + i * 2.1), i % 3 == 1
+    for i = 0, 5 do -- розовая дымка понизу: спокойная, почти не меняется, но на повороте уезжает вместе с миром
+        local x = fract((i / 6 * 1.4 + S.t * 0.005 + chance(i + 1, 3.3) * 0.1 + L.turnX * 0.8) / 1.4) * 1.4 - 0.2
+        local y, violet = 0.93 + 0.05 * sin(S.t * 0.21 + i * 2.1) + lens.soft(L.swayY * 0.5, 0.10), i % 3 == 1
         draw.bit(0, x * w, y * h, w * 0.62, h * 0.34, 0, piece(chance(i + 1, 7.7) + S.t * 0.004, 0.2, 0.55, 0.4), violet and 0.93 or 1, violet and 0.80 or 0.74, violet and 1 or 0.84,
-            0.34 * power.sheet * (0.55 + 0.45 * W) * (0.9 + 0.1 * sin(S.t * 0.6 + i)))
+            0.34 * power.sheet * (0.55 + 0.45 * W) * (0.9 + 0.1 * sin(S.t * 0.6 + i)) * smooth(-0.2, 0.05, x) * smooth(1.2, 0.95, x))
     end
-    for i = 0, power.clouds - 1 do -- лёгкая пыльца навстречу
-        local run = i / power.clouds + S.far * 0.5 + S.t * 0.012
+    local far = 34
+    for i = 0, power.clouds - 1 do -- лёгкая пыльца стоит вдоль дороги, мы едем сквозь неё
+        local run = i / power.clouds + S.road / (2 * far) + S.t * 0.008
         local p, id = fract(run), floor(run) % 5000 * power.clouds + i
         local r0, r1 = chance(id, 127.1), chance(id, 269.5)
-        local a, z = r0 * 6.283, 1 / (1.04 - p)
-        local R, size = (0.11 + 0.10 * r1) * z * h * 0.55, h * (0.40 + 0.3 * r1) * pow(z, 0.72)
-        draw.bit(0, vx + cos(a) * R * 1.5, vy + sin(a) * R * 0.9 + h * 0.10 * p, size * 1.7, size, a * 0.3, piece(r0, r1, 0.62, 0.42), 1, 0.84, 0.90,
-            min(0.55, sin(p * PI) * power.sheet * (0.05 + 0.26 * W) * go))
+        local a = r0 * 6.283
+        local x, y, z = lens.near(L, far * (1 - 2 * p), 3.6 + 3.6 * r1, cos(a) * 1.3, sin(a) * 0.9)
+        if z > 1 then
+            local size = h * (0.40 + 0.3 * r1) * pow(min(far / z, 15), 0.72)
+            local X, Y = w / 2 + x / z * zoom, h / 2 - y / z * zoom
+            if X > -size and X < w + size and Y > -size * 0.6 and Y < h + size * 0.6 then
+                draw.bit(0, X, Y, size * 1.7, size, a * 0.3, piece(r0, r1, 0.62, 0.42), 1, 0.84, 0.90,
+                    min(0.45, smooth(1, 6, z) * smooth(1, 0.55, abs(1 - 2 * p)) * power.sheet * (0.05 + 0.26 * W) * go))
+            end
+        end
     end
-    for i = 0, floor(26 * power.wisp + 0.5) - 1 do -- струи ветра от точки схода к краям
-        local run = i * 0.37 + S.far * 1.25 * (0.9 + 0.7 * fract(i * 0.618)) + S.t * 0.02
-        local p, id = fract(run), floor(run) % 5000 * 31 + i
+    far = 24
+    for i = 0, floor(44 * power.wisp + 0.5) - 1 do -- струи ветра тянутся вдоль дороги: вперёд расходятся лучами, вбок летят полосами
+        local run = i * 0.37 + S.road / (2 * far) * (0.9 + 0.7 * fract(i * 0.618)) + S.t * 0.02
+        local p, id = fract(run), floor(run) % 5000 * 47 + i
         local r0, r1 = chance(id, 91.7), chance(id, 47.3)
-        local a, e = (r0 * 2 - 1) * PI, p * p
-        local R, long, pink = (0.16 + 1.05 * e) * w * 0.62, (0.10 + 0.62 * e) * w * 0.55 * (0.4 + W), r1 > 0.6
-        draw.bit(1, vx + cos(a) * R, vy + sin(a) * R * 0.72, long, h * (0.016 + 0.075 * e) * (0.6 + 0.8 * r1), atan2(sin(a) * 0.72, cos(a)),
-            piece(r1, r0 * 7, 0.10, 0.42), 1, pink and 0.82 or 0.97, pink and 0.90 or 0.98, smooth(0, 0.25, p) * smooth(1, 0.8, p) * power.wisp * W * (0.62 + 0.5 * S.flash) * go)
+        local a, s, long, pink = (r0 * 2 - 1) * PI, far * (1 - 2 * p), 2.5 + 9 * W, r1 > 0.6
+        local ca, sa, r = cos(a), sin(a) * 0.72, 1.7 + 4 * r1
+        local x1, y1, z1 = lens.near(L, s, r, ca, sa)
+        local x2, y2, z2 = lens.near(L, s + long, r, ca, sa)
+        if z1 > 0.8 or z2 > 0.8 then
+            if z1 < 0.8 then local u = (0.8 - z1) / (z2 - z1) x1, y1, z1 = x1 + (x2 - x1) * u, y1 + (y2 - y1) * u, 0.8
+            elseif z2 < 0.8 then local u = (0.8 - z2) / (z1 - z2) x2, y2, z2 = x2 + (x1 - x2) * u, y2 + (y1 - y2) * u, 0.8 end
+            x1, y1, x2, y2 = w / 2 + x1 / z1 * zoom, h / 2 - y1 / z1 * zoom, w / 2 + x2 / z2 * zoom, h / 2 - y2 / z2 * zoom
+            local dx, dy, z = x2 - x1, y2 - y1, 2 * z1 * z2 / (z1 + z2)
+            local X, Y, wide = (x1 + x2) / 2, (y1 + y2) / 2, min(sqrt(dx * dx + dy * dy), w * 1.5)
+            if X > -wide / 2 and X < w + wide / 2 and Y > -h * 0.2 and Y < h * 1.2 then
+                draw.bit(1, X, Y, wide, min(h * 0.13, (0.18 + 0.26 * r1) / z * zoom), atan2(dy, dx), piece(r1, r0 * 7, 0.10, 0.42), 1, pink and 0.82 or 0.97, pink and 0.90 or 0.98,
+                    smooth(1, 0.7, abs(1 - 2 * p)) * smooth(0.8, 2.6, z) * (0.6 + 0.4 * L.clear) * power.wisp * W * (0.62 + 0.5 * S.flash) * go)
+            end
+        end
     end
-    for i = 0, power.boughs - 1 do -- цветущие ветви проносятся у краёв
-        local run = i / power.boughs + S.far * 0.42
+    far = 26
+    for i = 0, power.boughs - 1 do -- цветущие ветви растут по бокам дороги и над ней, мы проезжаем под ними
+        local run = i / power.boughs + S.road / (2 * far) * 0.8
         local p, id = fract(run), floor(run) % 5000 * power.boughs + i
-        if p > 0.46 then
-            local r0, r1 = chance(id, 33.7), chance(id, 71.9)
-            local a, z = SIDES[(i + floor(run) % 5000 * 3) % 10 + 1] + (r0 - 0.5) * 0.35, 1 / (1.06 - p)
-            local R, size = (0.19 + 0.03 * r1) * z, h * 0.135 * pow(z, 0.95) * (0.8 + 0.5 * r1)
-            local sway, which, mirror = sin(S.t * 1.3 + i * 2) * 0.05 * (1 - k), floor(r0 * 3), cos(a) > 0
-            local soft = clamp(log(512 / size) / log(2), 0, 5) + 1.1 * k + 2.2 * smooth(0.62, 1, p) -- чем ближе, тем мягче
-            draw.bit(2, vx + cos(a) * R * w * 0.90, vy - h * 0.05 + sin(a) * R * h * 1.15, size * (1 + 0.12 * k * p), size, a - (mirror and 0.70 or 2.44) + sway + (r1 - 0.5) * 0.5,
-                mirror and piece((which + 1) / 3 - 0.002, 0, -0.329, 1) or piece(which / 3 + 0.002, 0, 0.329, 1), 1, 0.98, 0.99, smooth(0.46, 0.72, p) * 0.97, 0, soft)
+        local r0, r1 = chance(id, 33.7), chance(id, 71.9)
+        local a = SIDES[(i + floor(run) % 5000 * 3) % 10 + 1] + (r0 - 0.5) * 0.35
+        local x, y, z = lens.near(L, far * (1 - 2 * p), 3.3 + 0.8 * r1, cos(a) * 1.25, -sin(a) * 0.95)
+        if z > 1.2 then
+            local X, Y, size = w / 2 + x / z * zoom, h / 2 - y / z * zoom, (1.5 + 0.9 * r1) / z * zoom
+            -- ветвь растёт из-за края экрана: пока до него не дотянулась, её не видно, и посреди неба она не висит
+            local alpha = smooth(18, 9, z) * smooth(1.2, 2, z) * smooth(0.62, 0.30, min(X, w - X, Y) / size) * 0.97
+            if alpha > 0.01 and X > -size and X < w + size and Y > -size and Y < h + size then
+                local mirror, which, close = X > w / 2, floor(r0 * 3), smooth(9, 2.5, z)
+                local sway, soft = sin(S.t * 1.3 + i * 2) * 0.05 * (1 - k), clamp(log(512 / size) / log(2), 0, 5) + 1.1 * k + 2.2 * close -- чем ближе, тем мягче
+                local lean = atan2(Y - h * 0.5, (X - w * 0.5) * 0.7)
+                draw.bit(2, X, Y, size * (1 + 0.12 * k * close), size, lean - (mirror and 0.70 or 2.44) + sway + (r1 - 0.5) * 0.5,
+                    mirror and piece((which + 1) / 3 - 0.002, 0, -0.329, 1) or piece(which / 3 + 0.002, 0, 0.329, 1), 1, 0.98, 0.99, alpha, 0, soft)
+            end
         end
     end
     draw.flush('AIR')
@@ -168,15 +203,17 @@ local function weather(w, h, power, bright, zones, at)
     local n = swarm
     n[0], n[1], n[2], n[3] = w, h, S.t % 900, k
     -- путь большой, а шейдеру нужны доли: у каждого слоя свой размер комнаты, поэтому держим общий кратный им остаток
-    n[4], n[5], n[6], n[7] = S.fly[1] % 5304, S.fly[2] % 340, S.fly[3] % 176, S.red
+    n[4], n[5], n[6], n[7] = S.fly[1] % 63, S.fly[2] % 63, S.fly[3] % 63, S.red
     n[8], n[9], n[10], n[11] = S.speed[1], S.speed[2], S.speed[3], bright
-    n[12], n[13], n[14], n[15] = 0.5 - S.bend * 0.05, 0.44, S.spin % 900, S.turn % 900
+    n[12], n[13], n[14], n[15] = L.x, L.y, L.clear, L.focal
     zones[4] = { at.x - at.w * 0.40, at.y - at.w * w / h * 0.15, at.x + at.w * 0.40, at.y + at.w * w / h * 0.15, 0.12 } -- на саму приборку почти не летят
     for i = 1, 4 do
         local z, to = zones[i], 12 + i * 4
         n[to], n[to + 1], n[to + 2], n[to + 3] = (z[1] + z[3]) / 2, 1 - (z[2] + z[4]) / 2, (z[3] - z[1]) / 2, (z[4] - z[2]) / 2
         n[31 + i] = z[5] or MAP[5]
     end
+    lens.fill(L, n, 36)
+    n[60], n[61] = S.spin % 900, S.turn % 900
     draw.swarm('PETAL', power.petals, n)
 end
 
@@ -186,11 +223,12 @@ local function burst(w, h, at)
     if t > 2.1 then return end
     draw.partX, draw.partY = 1 / w, 1 / h
     local cx, cy, width = at.x * w, at.y * h, at.w * w
+    local late, lateY = (S.lens.turnX - (S.burstX or S.lens.turnX)) * w, (S.lens.turnY - (S.burstY or S.lens.turnY)) * h
     for i = 3, 72 do
         local r0, r1, r2 = chance(i, 91.7), chance(i, 47.3), chance(i, 13.7)
         local a, e = -PI * (0.02 + 0.96 * r0) - 0.25 - t * (0.5 + 0.9 * r1) * 0.35, 1 - exp(-t * (1.3 + 1.1 * r1))
         local R, size = width * 0.30 + e * h * (1 + 0.9 * r2), h * (0.018 + 0.05 * r2) * (0.5 + e)
-        draw.bit(3, cx + cos(a) * R * 1.15, cy + sin(a) * R * 0.92 + t * t * h * 0.05, size, size, r0 * 6 + t * (r1 - 0.5) * 8,
+        draw.bit(3, cx + cos(a) * R * 1.15 + late * e, cy + sin(a) * R * 0.92 + t * t * h * 0.05 + lateY * e, size, size, r0 * 6 + t * (r1 - 0.5) * 8,
             petalCell(i % 4 * 8 + floor(fract(t * (1 + r1) + r0) * 8)), 1, 1, 1, smooth(0, 0.12, t) * smooth(2.1, 1.2, t))
     end
     draw.flush('AIR')
@@ -200,9 +238,6 @@ end
 
 local BY, SIZE = 511, 0.485 -- где земля и во сколько раз снимок меньше
 local COUNT = 48            -- точек в контуре крыши
-local WHOLE_CAR = { 4 / 1024, 1 / 512, 892 / 1024, 438 / 512 }
-local MIRRORED = { 4 / 1024, 439 / 512, 892 / 1024, -438 / 512 }
-local WHEEL = { 902 / 1024, 2 / 512, 120 / 1024, 120 / 512 }
 
 -- Лепестки, что лежат на крыше, пока стоишь.
 local REST = {}
@@ -211,28 +246,23 @@ for i = 0, 33 do
         size = 0.8 + 0.5 * chance(i + 1, 53.1), late = chance(i + 1, 29.9) }
 end
 
+local SMOKE = { fume = { 0.98, 0.88, 0.94, 1.1 }, smoke = { 1, 0.92, 0.95, 1.2 }, burn = { 0.22, 0.17, 0.21, 6 } } -- цвет клубов
+
 local function drive(car)
-    local k, HR = S.k, max(S.heat, S.red)
+    local k, HR, P = S.k, max(S.heat, S.red), S.springs
     local view, show = car.view or car.spare and draw.cars and draw.cars[car.spare], S.show
     draw.partX, draw.partY = 1 / 1800, 1 / 780
-    local gx, gy = 904 + S.lean * 7, BY
-    local pitch, bob = -S.lean * 0.016 + sin(S.t * 41) * 0.0010 * k, sin(S.t * 23) * 0.7 * k + sin(S.t * 1.7) * 0.4
-    local c, s = cos(pitch), sin(pitch)
-    local function at(x, y) -- из мест снимка в места приборки
-        x, y = (x - 450) * SIZE, (y - view.ground) * SIZE
-        return gx + x * c - y * s, gy + x * s + y * c + bob
-    end
+    local idle = car.engine ~= false and 0.35 or 0
+    if view then body.set(P, view, 904, BY, SIZE, sin(S.t * 41) * 0.0016 * k, sin(S.t * 23) * 0.8 * k + sin(S.t * 88) * idle * (1 - k)) end
+    local at, gx, gy = body.at, 904 + P.x, BY
+    local pitch = P.pitch
     local function warm(r, g, b, r2, g2, b2) return mix(r, r2, HR), mix(g, g2, HR), mix(b, b2, HR) end
     local function light(x, y, w, h, r, g, b, a, dark) draw.bit(21, x, y, w, h, 0, nil, r, g, b, a * show, dark or 0) end
 
     if view then -- отражение в воде
         local flat = 0.46
-        draw.bit(23, gx + sin(S.t * 2.1) * 0.8, gy + 3 + (view.ground - 220) * SIZE * flat, 892 * SIZE, 438 * SIZE * flat, 0, MIRRORED, 0.62, 0.50, 0.64, 0.55 * show)
-        for _, w in ipairs(view.wheels) do
-            local size = w[3] * 2 * SIZE * 120 / 110.4
-            draw.bit(25, gx + (w[1] - 450) * SIZE, gy + 3 + (view.ground - w[2]) * SIZE * flat, size, size * flat, 0, WHEEL, 0.60, 0.50, 0.62, 0.55 * show, 0,
-                962 / 1024, 62 / 512, 60 / 1024, 0)
-        end
+        body.skin(23, 0.62, 0.50, 0.64, 0.55 * show, 0, 0, sin(S.t * 2.1) * 0.8, flat)
+        body.wheels(0, 0, 0.60, 0.50, 0.62, 0.55 * show, flat)
     end
     -- рябь в два слоя
     draw.bit(27, 900, 535, 1500, 54, 0, piece((S.way * 2.2 + S.t * 0.012) % 1, 0, 1.6, 0.55), 1, 0.86, 0.88, 0.38 + 0.25 * S.wind)
@@ -255,19 +285,25 @@ local function drive(car)
     if view then
         local hx, hy = at(view.head[1], view.head[2])
         local tx, ty = at(view.tail[1], view.tail[2])
-        light(gx, gy + 3, 470, 30, 0.10, 0.03, 0.10, 0.75, 1) -- тень
+        light(gx, gy + 3, 470 * (1 + P.up * 0.010) * cos(P.yaw), 30, 0.10, 0.03, 0.10, 0.75 * (1 + P.up * 0.018), 1) -- тень
         if car.lights then light(hx + 90, hy + 16, 240, 70, 1, 0.93, 0.86, 0.30) end
-        local x, y = at(450, 220)
         local r, g, b = warm(1, 0.45, 0.62, 1, 0.16, 0.10)
-        draw.bit(24, x, y, 892 * SIZE, 438 * SIZE, pitch, WHOLE_CAR, r, g, b, (0.38 + 0.30 * S.wind + 0.5 * S.flash + 0.5 * HR) * show, 0, 3)
-        draw.bit(23, x, y, 892 * SIZE, 438 * SIZE, pitch, WHOLE_CAR, 1.03, 0.96, 1, show)
-        for _, w in ipairs(view.wheels) do -- колёса крутятся, на скорости смазываются
-            local wx, wy = at(w[1], w[2])
-            local size = w[3] * 2 * SIZE * 120 / 110.4
-            draw.bit(25, wx, wy, size, size, 0, WHEEL, 1, 1, 1, show, min(3.4, k * 13), 962 / 1024, 62 / 512, 60 / 1024, S.wheel * 79 / max(w[3], 20) % (PI * 2))
+        for i = 3, 1, -1 do -- рванула вперёд: за ней тянется след
+            body.skin(24, r, g, b, max(0, S.lean) * k * 0.55 * (1 - i * 0.26) * show, 0, 2, -i * 26 * max(0, S.lean))
+        end
+        body.skin(24, r, g, b, (0.38 + 0.30 * S.wind + 0.5 * S.flash + 0.5 * HR) * show, 0, 3)
+        body.skin(23, 1.03, 0.96, 1, show)
+        body.wheels(S.wheel, k * 13, 1, 1, 1, show)
+        if S.red > 0.05 and k > 0.08 then -- тормозные диски накаляются
+            for i = 1, #view.wheels do
+                local x, y = body.wheel(i)
+                light(x, y, 44, 44, 1, 0.30, 0.08, S.red * smooth(0.08, 0.5, k) * 0.8)
+            end
         end
         if car.lights then light(hx, hy, 46, 30, 1, 0.97, 0.92, 0.95) end
-        light(tx, ty, 50 + 70 * S.red, 34 + 44 * S.red, 1, 0.12, 0.10, (car.lights and 0.55 or 0.20) + 0.45 * S.red)
+        light(tx, ty, 50 + 100 * S.red, 34 + 60 * S.red, 1, 0.12, 0.10, (car.lights and 0.55 or 0.20) + 0.60 * S.red)
+        if car.back then light(tx + 6, ty + 12, 60, 40, 1, 0.98, 0.96, 0.8) end
+        body.flame(show, k > 0.93 and S.heat * 0.6 or 0, S.t)
         for side = -1, 1, 2 do
             local lamp = side < 0 and S.left or S.right
             if lamp > 0.02 and (side > 0 or S.right < 0.02) then -- машина стоит боком, видно один борт: огни общие
@@ -316,7 +352,7 @@ local function drive(car)
         -- брызги и лепестки из-под колёс
         local wheel = view.wheels[1]
         if wheel and (k > 0.01 or S.wind > 0.03) then
-            local from = gx + (wheel[1] - 450) * SIZE
+            local from = body.wheel(1)
             for i = 0, 7 do
                 local run = i / 8 + S.way * 2.1 + (S.v < 30 and S.t * 0.8 or 0)
                 local p, r1 = fract(run), chance(floor(run) % 5000 * 8 + i, 71.3)
@@ -332,6 +368,7 @@ local function drive(car)
             end
         end
     end
+    if view then body.bits(show, SMOKE) end
     draw.bit(28, 900, 552, 1800, 120, 0, piece(S.way % 1, 0, 1, 1), 0.90, 0.84, 0.90, 1) -- кусты у самой воды
     flying(23, 32, 40, 1.9)
     local r, g, b = warm(1, 0.70, 0.80, 1, 0.40, 0.36)

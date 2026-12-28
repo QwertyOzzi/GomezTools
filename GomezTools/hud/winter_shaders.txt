@@ -5,11 +5,12 @@
 float4 A : register(c0); // R.xy размер экрана, T время, сколько проехали вбок для пейзажа за стеклом
 float4 B : register(c1); // K скорость 0..1, W сила ветра, HR близко к пределу или тормоз, FL вспышка
 float4 C : register(c2); // RD тормоз, BN поворот, TL левый поворотник, TR правый
-float4 E : register(c3); // докуда дорос иней, его сила, порыв ветра, свободно
+float4 E : register(c3); // докуда дорос иней, его сила, на сколько он отстал от камеры на повороте, в долях экрана
 float4 HB : register(c4); // приборка: середина и половина размера в долях экрана
 float4 Q[4] : register(c5); // места, где снег уступает: середина и половина размера в долях экрана, снизу вверх
 float4 QK : register(c9); // сколько там остаётся
 float4 WN : register(c10); // x: высота приборки в пикселях, y: насколько всё видно
+float4 GL : register(c11); // x: куда повёрнута камера, от этого бегут блики по инею
 #define R A.xy
 #define T A.z
 #define SC A.w
@@ -51,50 +52,55 @@ float glassAt(float2 place) { return smoothstep(.3, .7, tex2Dlod(tMask, float4(p
 
 //////////////////////////////////////////////////////////////////// снег
 
-// Вся метель одним вызовом: место каждой снежинки считается из её номера и того, сколько пролетели.
+// Вся метель одним вызовом: место каждой снежинки считается из её номера и того, сколько пролетели. Снежинки висят в мире игры
+// вокруг камеры, в трёх кубах друг в друге: повернул камеру, и видишь другие. Метры, оси мира игры.
 float4 F0 : register(c0); // размер экрана, время, K
 float4 F1 : register(c1); // сколько пролетели по трём осям, тормоз
 float4 F2 : register(c2); // скорость по трём осям, яркость
-float4 F3 : register(c3); // откуда летит, в долях экрана
+float4 F3 : register(c3); // откуда летит, в долях экрана, насколько эта точка видна, увеличение камеры
 float4 FQ[4] : register(c4);
 float4 FK : register(c8);
+float4 FC[3] : register(c9); // камера: вправо, вверх, вперёд
+float4 FO[3] : register(c12); // она же мгновение назад
 struct Flake { float4 p : POSITION; float2 q : TEXCOORD0; float4 c : TEXCOORD1; float kind : TEXCOORD2; };
 Flake FLY(float4 s : POSITION, float2 c : TEXCOORD0) {
     float2 size = F0.xy, vp = F3.xy;
     float t = F0.z, k = F0.w, l = s.w < .34 ? 0. : s.w < .72 ? 1. : 2.;
-    float3 room_ = l < .5 ? float3(4.6, 3.4, 3.) : l < 1.5 ? float3(15., 9.5, 9.) : float3(44., 25., 26.);
-    float n0 = l < .5 ? .22 : l < 1.5 ? .9 : 3., w = frac(s.w * 91.7);
-    float3 p = frac((s.xyz * room_ * float3(7.3, 5.1, 3.7) + F1.xyz) / room_) * room_;
-    p.xy -= room_.xy * .5;
-    p.z += n0;
-    p.xy += (1. - .75 * k) * float2(sin(t * (.8 + w) + w * 40.), cos(t * (.6 + w * .7) + w * 70.)) * (.10 + .14 * w) * (l + 1.) * .6;
-    float ar = size.x / size.y, f = 1.05, half_ = size.y * .5;
-    float3 b = p - F2.xyz * .026 * (.7 + .6 * w);
-    float2 a1 = p.xy * f / p.z, a0 = b.xy * f / max(b.z, .12), d = (a1 - a0) * half_;
-    float L = length(d), sz = (l < .5 ? .0085 : l < 1.5 ? .021 : .046) * (.55 + .9 * w), r = min(max(sz * f / p.z * half_, .75), size.y * .030);
+    float cube = l < .5 ? 6.5 : l < 1.5 ? 19.5 : 58.5, n0 = l < .5 ? .40 : l < 1.5 ? 1.6 : 5.4, w = frac(s.w * 91.7);
+    float3 mid = FC[2].xyz * cube * .39; // куб сдвинут туда, куда смотрим: за спиной снег не нужен
+    float3 p = (frac((s.xyz * cube * float3(7.3, 5.1, 3.7) + F1.xyz - mid) / cube) - .5) * cube;
+    float edge = length(p) / cube * 2.; // у стенок куба снежинки гаснут, и не видно, как они перескакивают
+    p += mid + (1. - .75 * k) * float3(sin(t * (.8 + w) + w * 40.), cos(t * (.7 + w) + w * 25.), .8 * cos(t * (.6 + w * .7) + w * 70.)) * (.10 + .14 * w) * (l + 1.) * 1.1;
+    float3 b = p - F2.xyz * .017 * (.7 + .6 * w);
+    p = float3(dot(p, FC[0].xyz), dot(p, FC[1].xyz), dot(p, FC[2].xyz));
+    b = float3(dot(b, FO[0].xyz), dot(b, FO[1].xyz), dot(b, FO[2].xyz));
+    float ar = size.x / size.y, f = F3.w, half_ = size.y * .5, z = max(p.z, .05);
+    float2 a1 = p.xy * f / z, a0 = b.xy * f / max(b.z, .2), d = (a1 - a0) * half_;
+    float L = length(d), sz = (l < .5 ? .0085 : l < 1.5 ? .021 : .046) * (.55 + .9 * w), r = min(max(sz * f / z * half_, .75), size.y * .030);
     float2 e = L > .01 ? d / max(L, .01) : float2(0., 1.), side = float2(-e.y, e.x);
-    float ln = min(L, size.y * .34);
+    float ln = min(L, size.y * .30);
     float still = ln < r * 1.5 ? 1. : 0.;
     float2 P = a1 * half_ - e * ln * .5 + e * c.y * (ln * .5 + r) + side * c.x * r * lerp(1., .62, smoothstep(1., 8., ln / r));
     float an = w * 40. + t * (w - .5) * 2.4, sn, cs;
     sincos(an, sn, cs);
     P = lerp(P, a1 * half_ + r * float2(c.x * cs - c.y * sn, c.x * sn + c.y * cs), still);
-    float2 px = vp * size + float2(P.x, -P.y), uv = px / size;
-    float fog = smoothstep(n0 + room_.z, n0 + room_.z * .72, p.z) * smoothstep(n0 * .9, n0 * 1.6, p.z);
-    float en = lerp(1., clamp(r * 3.2 / (ln + r * 3.2), .16, 1.), .85), mg = l < .5 ? .62 : l < 1.5 ? .80 : .72;
+    float2 px = .5 * size + float2(P.x, -P.y), uv = px / size;
+    float fog = smoothstep(1., .72, edge) * smoothstep(n0 * .9, n0 * 1.6, p.z);
+    float en = lerp(1., clamp(r * 3.2 / (ln + r * 3.2), .16, 1.), .85), mg = l < .5 ? .74 : l < 1.5 ? .95 : .80;
     float2 cd = (uv - float2(.5, .80)) * float2(ar, 1.);
     float3 col = lerp(lerp(float3(.80, .91, 1.), 1., w), float3(1., .25, .20), F1.w * exp(-dot(cd, cd) * 9.) * .8);
-    float ctr = lerp(.45, 1., smoothstep(.05, .42, length((uv - vp) * float2(ar, 1.)))), rest = 1.;
+    float ctr = lerp(1., lerp(.45, 1., smoothstep(.05, .42, length((uv - vp) * float2(ar, 1.)))), F3.z), rest = 1.;
     [unroll] for (int j = 0; j < 4; j++) {
         float2 o = abs(float2(uv.x, 1. - uv.y) - FQ[j].xy) - FQ[j].zw;
         o.x *= ar;
         rest = min(rest, lerp(FK[j], 1., smoothstep(-.01, .08, length(max(o, 0.)) + min(max(o.x, o.y), 0.))));
     }
     Flake v;
-    v.p = float4((px.x - .5) / size.x * 2. - 1., 1. - (px.y - .5) / size.y * 2., .5, 1.);
+    float seen = fog * en * mg * F2.w * lerp(1., ctr, k) * rest;
+    v.p = seen > .003 ? float4((px.x - .5) / size.x * 2. - 1., 1. - (px.y - .5) / size.y * 2., .5, 1.) : float4(-3., -3., .5, 1.); // чего не видно, то не рисуем
     v.q = c;
     v.kind = still > .5 && r > 4.5 ? 1. + floor(frac(s.w * 517.3) * 4.) : 0.;
-    v.c = float4(col, fog * en * mg * F2.w * lerp(1., ctr, k) * rest);
+    v.c = float4(col, seen);
     return v;
 }
 float4 SNOW(float2 q : TEXCOORD0, float4 c : TEXCOORD1, float kind : TEXCOORD2) : COLOR {
@@ -113,14 +119,15 @@ float4 AIR(float4 a : TEXCOORD0, float4 c : TEXCOORD2, float4 d : TEXCOORD3) : C
     return float4(c.rgb * m, m * (d.x < .5 ? .72 : .6));
 }
 
-// иней растёт от краёв экрана
+// иней растёт от краёв экрана. На повороте камеры он чуть отстаёт, а по граням пробегает свет
 float4 FROST(float4 a : TEXCOORD0) : COLOR {
-    float2 uv = float2(a.x, 1. - a.y);
+    float2 uv = 1. - abs(1. - abs(float2(a.x, 1. - a.y) + E.zw)); // за краем картинки она же, но отражённая
     float3 t = tex2D(tRime, uv).rgb;
     float g = E.x, on = smoothstep(g + .01, g - .07, t.r) * step(t.r, .985);
     float2 h = abs(a.xy - HB.xy) - HB.zw;
     float m = on * (.015 + .80 * t.b) * E.y * smoothstep(-.02, .09, max(h.x, h.y)) * lerp(1., .45, smoothstep(.62, 1., uv.y)) * room(a.xy) * WN.y;
-    return float4(lerp(float3(.55, .76, .90), 1., t.g) * m * (.55 + .65 * t.g), m * .8);
+    float glint = pow(saturate(1. - abs(frac(uv.x * .9 + uv.y * .5 + GL.x) - .5) * 3.2), 2.) * t.g;
+    return float4(lerp(float3(.55, .76, .90), 1., t.g) * m * (.50 + .60 * t.g + 1.1 * glint), m * .8);
 }
 
 //////////////////////////////////////////////////////////////// приборка

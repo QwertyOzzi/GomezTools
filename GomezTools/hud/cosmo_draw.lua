@@ -59,6 +59,21 @@ end
 local PORTION = 131072 -- сколько распакованного отдаём за кадр, это пара миллисекунд
 local warm -- ниже, рядом с рисованием
 
+local function scatter(v, count) -- отдельно, чтобы LuaJIT её ускорил: чужого здесь никто не зовёт
+    local seed = 77
+    for i = 0, count - 1 do
+        local a = seed * 16807 % 2147483647
+        local b = a * 16807 % 2147483647
+        local c = b * 16807 % 2147483647
+        seed = c * 16807 % 2147483647
+        for k = 0, 5 do
+            local p = v + (i * 6 + k) * 6
+            p[0], p[1], p[2], p[3] = a / 2147483647, b / 2147483647, c / 2147483647, seed / 2147483647
+            p[4], p[5] = (k == 1 or k > 3) and 1 or -1, (k == 2 or k == 3 or k == 5) and 1 or -1
+        end
+    end
+end
+
 -- Рой: по шесть вершин на вещь, в вершине четыре случайных числа и угол квадрата. Лежит на видеокарте, каждый кадр не меняется.
 local function swarm(device)
     local size = kit.flakes * 6 * 24
@@ -68,18 +83,7 @@ local function swarm(device)
         set.fragile = true
     end
     if not set.swarm or method(set.swarm, BIND)(set.swarm, 0, 0, box, 0) < 0 then return nil, 'memory' end
-    local v, seed = ffi.cast('float *', box[0]), 77
-    local function random()
-        seed = seed * 16807 % 2147483647
-        return seed / 2147483647
-    end
-    for i = 0, kit.flakes - 1 do
-        local a, b, c, d = random(), random(), random(), random()
-        for k = 0, 5 do
-            local p = v + (i * 6 + k) * 6
-            p[0], p[1], p[2], p[3], p[4], p[5] = a, b, c, d, (k == 1 or k > 3) and 1 or -1, (k == 2 or k == 3 or k == 5) and 1 or -1
-        end
-    end
+    scatter(ffi.cast('float *', box[0]), kit.flakes)
     box[0] = nil
     method(set.swarm, d3d.UNBIND)(set.swarm)
     local parts = ffi.new('struct { uint16_t stream, offset; uint8_t type, method, usage, index; }[3]')
@@ -267,6 +271,19 @@ function draw.bit(what, x, y, w, h, angle, from, r, g, b, a, more, b1, b2, b3, b
 end
 draw.partX, draw.partY = 1 / 1800, 1 / 780 -- во что переводить место для шейдера: доли приборки или экрана
 
+-- Кусок картинки по четырём углам: слева сверху, справа сверху, слева снизу, справа снизу. from как в draw.bit.
+function draw.patch(what, x1, y1, x2, y2, x3, y3, x4, y4, from, r, g, b, a, b1, b2)
+    if not (a > 0.004) then return end
+    local left, top, right, low, u, v = from[1], from[2], from[1] + from[3], from[2] + from[4], draw.partX, draw.partY
+    b1, b2 = b1 or 0, b2 or 0
+    point(x1, y1, 0, 0, left, top, b1, b2, 0, 0, r, g, b, a, what, 0, x1 * u, y1 * v, 0, 0, 0, 0)
+    point(x2, y2, 1, 0, right, top, b1, b2, 0, 0, r, g, b, a, what, 0, x2 * u, y2 * v, 0, 0, 0, 0)
+    point(x3, y3, 0, 1, left, low, b1, b2, 0, 0, r, g, b, a, what, 0, x3 * u, y3 * v, 0, 0, 0, 0)
+    point(x3, y3, 0, 1, left, low, b1, b2, 0, 0, r, g, b, a, what, 0, x3 * u, y3 * v, 0, 0, 0, 0)
+    point(x2, y2, 1, 0, right, top, b1, b2, 0, 0, r, g, b, a, what, 0, x2 * u, y2 * v, 0, 0, 0, 0)
+    point(x4, y4, 1, 1, right, low, b1, b2, 0, 0, r, g, b, a, what, 0, x4 * u, y4 * v, 0, 0, 0, 0)
+end
+
 -- Кусок ленты между двумя столбиками: слева от y1 до y2, справа от y3 до y4. u1 и u2: где мы вдоль ленты, 0..1.
 function draw.ribbon(what, x1, y1, y2, x2, y3, y4, u1, u2, r, g, b, a, b1)
     local function corner(x, y, u, v) point(x, y, u, v, 0, 0, b1 or 0, 0, 0, 0, r, g, b, a, what, 0, x * draw.partX, y * draw.partY, 0, 0, 0, 0) end
@@ -408,7 +425,7 @@ function warm(device, name)
     local w, h = start(device)
     if w then
         draw.const(0, w, h, 0, 0)
-        for register = 1, 10 do draw.const(register, register == 10 and 1 or 0, 0, 0, 0) end
+        for register = 1, 14 do draw.const(register, register == 10 and 1 or 0, 0, 0, 0) end
         draw.sheet(0, 0, 2, 2)
         draw.flush(name)
     end

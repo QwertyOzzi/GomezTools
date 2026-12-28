@@ -11,7 +11,7 @@ local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true,
     smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
     speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo, winter или sakura, см. cosmo.lua
     winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} }, -- car, shooting, tested и skip: съёмка машины
-    sakura = { power = 'mid', trial = false, proven = '' }, carNotice = true }) -- carNotice: своя плашка о прочности и бензине, иначе старое окно
+    sakura = { power = 'mid', trial = false, proven = '' }, speedoFx = true, carNotice = true }) -- carNotice: своя плашка о прочности и бензине, иначе старое окно
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон, радар и спидометры' }
 hud.handling = G.load('hud/handling') -- хендлинг игры: сток каждой модели
 hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
@@ -473,7 +473,7 @@ function hud.state()
     if state then -- это храним мы, а не двигатель
         state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
         state.carNotice = cfg.carNotice ~= false
-        state.speedoKind, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.cosmo.fx, cfg.cosmo.dense
+        state.speedoKind, state.speedoFx, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.speedoFx ~= false, cfg.cosmo.fx, cfg.cosmo.dense
         state.winterPower, state.sakuraPower, state.myCar = cfg.winter.power, cfg.sakura.power, cfg.winter.car
     end
     return state
