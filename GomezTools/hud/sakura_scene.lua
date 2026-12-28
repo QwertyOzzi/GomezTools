@@ -112,7 +112,7 @@ function scene.step(dt, car, keys, fx, look, w, h)
     for i = 1, 3 do S.fly[i] = S.fly[i] + S.speed[i] * dt - L.moved[i] end
     S.road = S.road + dt * V
     if S.burst - dt <= 0 then S.burstX, S.burstY = L.turnX, L.turnY end -- откуда считать, на сколько вихрь отстал от камеры
-    springs.step(S.springs, dt, S, car, keys, gas, brake)
+    springs.step(S.springs, dt, S, car, gas, brake)
     S.wheel = S.wheel + dt * (pass * 34 + S.springs.spin * 16)
 end
 
@@ -246,13 +246,13 @@ for i = 0, 33 do
         size = 0.8 + 0.5 * chance(i + 1, 53.1), late = chance(i + 1, 29.9) }
 end
 
-local SMOKE = { fume = { 0.98, 0.88, 0.94, 1.1 }, smoke = { 1, 0.92, 0.95, 1.2 }, burn = { 0.22, 0.17, 0.21, 6 } } -- цвет клубов
+local SMOKE = { fume = { 0.98, 0.88, 0.94, 0.8 }, smoke = { 1, 0.92, 0.95, 0.9 }, burn = { 0.22, 0.17, 0.21, 4.5 } } -- цвет клубов
 
 local function drive(car)
     local k, HR, P = S.k, max(S.heat, S.red), S.springs
     local view, show = car.view or car.spare and draw.cars and draw.cars[car.spare], S.show
     draw.partX, draw.partY = 1 / 1800, 1 / 780
-    local idle = car.engine ~= false and 0.35 or 0
+    local idle = car.engine ~= false and 0.25 or 0
     if view then body.set(P, view, 904, BY, SIZE, sin(S.t * 41) * 0.0016 * k, sin(S.t * 23) * 0.8 * k + sin(S.t * 88) * idle * (1 - k)) end
     local at, gx, gy = body.at, 904 + P.x, BY
     local pitch = P.pitch
@@ -285,11 +285,11 @@ local function drive(car)
     if view then
         local hx, hy = at(view.head[1], view.head[2])
         local tx, ty = at(view.tail[1], view.tail[2])
-        light(gx, gy + 3, 470 * (1 + P.up * 0.010) * cos(P.yaw), 30, 0.10, 0.03, 0.10, 0.75 * (1 + P.up * 0.018), 1) -- тень
+        light(gx, gy + 3, 470 * (1 + P.up * 0.010), 30, 0.10, 0.03, 0.10, 0.75 * (1 + P.up * 0.018), 1) -- тень
         if car.lights then light(hx + 90, hy + 16, 240, 70, 1, 0.93, 0.86, 0.30) end
         local r, g, b = warm(1, 0.45, 0.62, 1, 0.16, 0.10)
         for i = 3, 1, -1 do -- рванула вперёд: за ней тянется след
-            body.skin(24, r, g, b, max(0, S.lean) * k * 0.55 * (1 - i * 0.26) * show, 0, 2, -i * 26 * max(0, S.lean))
+            body.skin(24, r, g, b, max(0, S.lean) * k * 0.40 * (1 - i * 0.26) * show, 0, 2, -i * 20 * max(0, S.lean))
         end
         body.skin(24, r, g, b, (0.38 + 0.30 * S.wind + 0.5 * S.flash + 0.5 * HR) * show, 0, 3)
         body.skin(23, 1.03, 0.96, 1, show)

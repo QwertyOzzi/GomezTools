@@ -94,7 +94,7 @@ function scene.step(dt, car, keys, fx, look, w, h)
     S.speed[1], S.speed[2], S.speed[3] = 0.8 * side - L.way[1] * along, 0.6 * side - L.way[2] * along, -2 - 0.45 * S.gust - L.way[3] * along
     for i = 1, 3 do S.fly[i] = S.fly[i] + S.speed[i] * dt - L.moved[i] end
     S.road = S.road + dt * V
-    springs.step(S.springs, dt, S, car, keys, gas, brake)
+    springs.step(S.springs, dt, S, car, gas, brake)
     S.wheel = S.wheel + dt * (pass * 34 + S.springs.spin * 16)
 end
 
@@ -215,7 +215,7 @@ local function drive(car)
     local k, HR, P = S.k, max(S.heat, S.red), S.springs
     local view, show = car.view or car.spare and draw.cars and draw.cars[car.spare], S.show
     draw.partX, draw.partY = 1 / 1800, 1 / 780
-    local idle = car.engine ~= false and 0.35 or 0
+    local idle = car.engine ~= false and 0.25 or 0
     if view then body.set(P, view, 904, BY, SIZE, sin(S.t * 41) * 0.0018 * k, sin(S.t * 23) * 0.9 * k + sin(S.t * 88) * idle * (1 - k)) end
     local at, gx, gy = body.at, 904 + P.x, BY
     local pitch = P.pitch
@@ -238,11 +238,11 @@ local function drive(car)
     if view then
         local hx, hy = at(view.head[1], view.head[2])
         local tx, ty = at(view.tail[1], view.tail[2])
-        light(gx, gy + 3, 470 * (1 + P.up * 0.010) * cos(P.yaw), 34, 0.01, 0.03, 0.07, 0.85 * (1 + P.up * 0.018), 1) -- тень
+        light(gx, gy + 3, 470 * (1 + P.up * 0.010), 34, 0.01, 0.03, 0.07, 0.85 * (1 + P.up * 0.018), 1) -- тень
         light(hx + 90, hy + 16, 240, 70, 0.80, 0.93, 1, car.lights and 0.34 or 0.12)
         local r, g, b = warm(0.20, 0.52, 0.80, 1, 0.10, 0.06)
         for i = 3, 1, -1 do -- рванула вперёд: за ней тянется след
-            body.skin(24, r, g, b, max(0, S.lean) * k * 0.55 * (1 - i * 0.26) * show, 0, 2, -i * 26 * max(0, S.lean))
+            body.skin(24, r, g, b, max(0, S.lean) * k * 0.40 * (1 - i * 0.26) * show, 0, 2, -i * 20 * max(0, S.lean))
         end
         body.skin(24, r, g, b, (0.50 + 0.30 * S.wind + 0.5 * S.flash + 0.5 * HR) * show, 0, 3)
         body.skin(23, 1, 1, 1, show)

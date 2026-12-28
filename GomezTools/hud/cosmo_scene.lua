@@ -90,7 +90,7 @@ function scene.step(dt, car, keys, fx, _, w, h)
     local k = part(S.u / TOP)
     lens.step(S.lens, dt, car.sight, w or 16, h or 9)
     S.k, S.lean = k, S.lean + (clamp(S.acc, -1.6, 1.2) - S.lean) * toward(7)
-    springs.step(S.springs, dt, S, car, keys, gas, brake)
+    springs.step(S.springs, dt, S, car, gas, brake)
     S.roll, S.tumble = S.roll + dt * (3 + 5 * k), S.tumble + dt * (1.5 + 4 * k)
     if k > 0 then S.way = S.way + dt * (0.03 + 0.5 * pow(k, 1.05)) * part(S.v / 18) end
     S.red = S.red + ((brake and S.v > 2 and 1 or 0) - S.red) * toward(7)
@@ -365,8 +365,8 @@ local function cluster(w, h, at, car)
     draw.sheet(0, 0, 1800, 780)
     draw.flush('BODY')
     local P = S.springs
-    ship(900 + S.bank * 3 + P.x * 0.5 + sin(S.t * 0.7) * 9 + sin(P.shake * 90) * P.shake * 14, 404 - S.acc * 22 + P.lift * 2.4 + P.up * 0.8 + sin(S.t * 1.3) * 7 + sin(S.t * 43) * S.warp * 1.8,
-        610 - 74 * S.acc - 30 * k, clamp(S.bank * 1.12 + P.pitch * 40 + sin(S.t * 0.9) * 3.4, -40, 40), min(1.5, S.thrust + P.pop * 0.6), 1, 0)
+    ship(900 + S.bank * 2.2 + P.x * 0.5 + sin(S.t * 0.7) * 7 + sin(P.shake * 90) * P.shake * 11, 404 - S.acc * 16 + P.lift * 2.2 + P.up * 0.7 + sin(S.t * 1.3) * 6 + sin(S.t * 43) * S.warp * 1.4,
+        610 - 55 * S.acc - 30 * k, clamp(S.bank * 0.85 + P.pitch * 34 + sin(S.t * 0.9) * 2.6, -40, 40), min(1.5, S.thrust + P.pop * 0.45), 1, 0)
     draw.flush('SPRITE')
     digits(car, unit)
     draw.flush('TEXT')
