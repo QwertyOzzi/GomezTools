@@ -2025,7 +2025,6 @@
     const gentleMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
     let hudViewMode = 0;
     let snowLevel = 0;
-    let snowFrame = null;
     let snowTime = 0;
     let lastSnowFrame = null;
 
@@ -2073,29 +2072,41 @@
              (speedoSnowContext && speedoIsShown()));
     }
 
-    function drawSnow(now) {
-        snowFrame = null;
-        if (!snowIsVisible()) { lastSnowFrame = null; return; }
-        // [PERF 2026-12-18] eco mode: ~30 fps is plenty for drifting flakes and halves the repaints.
-        if (ecoMode && lastSnowFrame !== null && now - lastSnowFrame < 32) {
-            snowFrame = requestAnimationFrame(drawSnow);
-            return;
+    // [GomezTools] One beat for all that moves here. Every picture of this page is copied into the game whole, so in eco mode the
+    // flakes and the digits change in the same 30 frames a second instead of each in its own.
+    const beats = new Set();
+    let beatFrame = null, beatLast = -Infinity;
+    function planBeat() { if (beats.size && beatFrame === null) beatFrame = requestAnimationFrame(beat); }
+    function beat(now) {
+        beatFrame = null;
+        if (!ecoMode || now - beatLast >= 30) {
+            beatLast = now;
+            const list = [...beats];
+            beats.clear();
+            list.forEach(fn => fn(now));
         }
+        planBeat();
+    }
+    function onBeat(fn) { beats.add(fn); planBeat(); }
+
+    function drawSnow(now) {
+        if (!snowIsVisible()) { lastSnowFrame = null; return; }
+        // [PERF 2026-12-18] eco mode: ~30 fps is plenty for drifting flakes and halves the repaints. The beat keeps to that.
         // In off-screen CEF a late frame must not teleport the flakes to catch up.
         const elapsed = lastSnowFrame === null ? 0 : Math.min(40, Math.max(0, now - lastSnowFrame));
         snowTime += elapsed * (gentleMotion.matches ? .00065 : .001);
         lastSnowFrame = now;
         if (hudSnowContext && container.style.display !== 'none') paintSnow(hudSnowContext, snowLevel * 2, 1);
         if (speedoSnowContext && speedoIsShown()) paintSnow(speedoSnowContext, snowLevel, 23);
-        snowFrame = requestAnimationFrame(drawSnow);
+        onBeat(drawSnow);
     }
 
     function syncSnow() {
         if (snowIsVisible()) {
-            if (snowFrame === null) snowFrame = requestAnimationFrame(drawSnow);
+            onBeat(drawSnow);
         } else {
-            if (snowFrame !== null) cancelAnimationFrame(snowFrame);
-            snowFrame = lastSnowFrame = null;
+            beats.delete(drawSnow);
+            lastSnowFrame = null;
         }
     }
 
@@ -3252,7 +3263,6 @@
     };
     if (window.__gtCarNow) window.__gtCar.apply(null, window.__gtCarNow); // told before this page part was here
 
-    let speedoAnimFrame = null;
     let lastSpeedoTime = performance.now();
     let lastRenderedSpeed = -1;
     let speedSample = null;
@@ -3271,12 +3281,9 @@
     }
 
     function stepSpeedoAnimation(now) {
-        if (!speedoState.visible || speedoIsCovered()) {
-            speedoAnimFrame = null;
-            return;
-        }
+        if (!speedoState.visible || speedoIsCovered()) return;
         if (!now) now = performance.now();
-        const dt = Math.min((now - lastSpeedoTime) / 1000, 0.05);
+        const dt = Math.max(0, Math.min((now - lastSpeedoTime) / 1000, 0.05)); // a frame may be stamped before the moment we started
         lastSpeedoTime = now;
 
         const diff = speedoState.speed - speedoState.displayedSpeed;
@@ -3292,8 +3299,7 @@
                 }
             }
             renderSpeedDynamics(speedoState.speed);
-            speedoAnimFrame = null; // SLEEP! Zero CPU/GPU usage when speed stabilizes!
-            return;
+            return; // SLEEP! Zero CPU/GPU usage when speed stabilizes!
         }
 
         // Standard smoothing at gentle acceleration; up to 3.5x faster
@@ -3317,14 +3323,14 @@
             }
         }
 
-        speedoAnimFrame = requestAnimationFrame(stepSpeedoAnimation);
+        onBeat(stepSpeedoAnimation);
     }
 
     function startSpeedoAnimIfNeeded() {
-        if (speedoState.visible && !speedoAnimFrame && !speedoIsCovered()) {
+        if (speedoState.visible && !beats.has(stepSpeedoAnimation) && !speedoIsCovered()) {
             if (Math.abs(speedoState.speed - speedoState.displayedSpeed) >= 0.25) {
                 lastSpeedoTime = performance.now();
-                speedoAnimFrame = requestAnimationFrame(stepSpeedoAnimation);
+                onBeat(stepSpeedoAnimation);
             }
         }
     }
@@ -3338,10 +3344,7 @@
             startSpeedoAnimIfNeeded();
         } else {
             dom.speedo.classList.add('speedo-hidden');
-            if (speedoAnimFrame) {
-                cancelAnimationFrame(speedoAnimFrame);
-                speedoAnimFrame = null;
-            }
+            beats.delete(stepSpeedoAnimation);
             speedSample = null;
             speedChangeRate = 0;
             speedoState.speed = 0;

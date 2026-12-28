@@ -85,7 +85,9 @@ function base.stock(model) return hud.handling.about(model).stock or base.about(
 function base.ask()
     if not cfg.github or base.asking and os.clock() - base.asking < 30 then return end
     base.asking = os.clock()
-    G.web.get('hud', URL, function(body)
+    G.web.get('hud', URL, function(path) -- большой ответ приходит файлом, удалить его надо самим
+        local body = path and U.fs.read(path)
+        if path then os.remove(path) end
         base.asking = nil
         cfg.asked = os.time()
         base.trouble = nil
