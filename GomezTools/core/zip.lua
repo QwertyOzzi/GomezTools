@@ -25,7 +25,8 @@ end
 
 --------------------------------------------------------------------- распаковка
 
--- Большой файл распаковывается заметно дольше кадра. Кому это важно, даёт rest: чем передохнуть (wait). Зовём его раз в столько байт.
+-- Большой файл распаковывается заметно дольше кадра. Кому это важно, даёт rest: чем передохнуть (wait). Зовём его раз в столько байт
+-- или в step байт, если дали и его.
 local REST = 262144
 
 -- Коды Хаффмана в виде «сколько кодов каждой длины» и «символы по порядку».
@@ -97,7 +98,7 @@ local function block(s, letters, far)
     local out, size = s.out, s.size
     while true do
         if s.done >= s.pause then
-            s.pause = s.done + REST
+            s.pause = s.done + s.step
             s.rest()
         end
         local value = symbol(s, letters)
@@ -148,8 +149,8 @@ local function dynamic(s)
 end
 
 -- out: куда распаковать, без него место найдём сами. Ошибка в данных это error, лови её через pcall.
-local function inflate(source, at, packed, size, rest, out)
-    local s = { rest = rest, pause = rest and REST or math.huge, source = source, at = at, stop = at + packed, bits = 0, have = 0, out = out or ffi.new('uint8_t[?]', math.max(size, 1)), done = 0, size = size }
+local function inflate(source, at, packed, size, rest, out, step)
+    local s = { rest = rest, step = step or REST, pause = rest and (step or REST) or math.huge, source = source, at = at, stop = at + packed, bits = 0, have = 0, out = out or ffi.new('uint8_t[?]', math.max(size, 1)), done = 0, size = size }
     repeat
         local final, kind = need(s, 1), need(s, 2)
         if kind == 0 then
@@ -207,17 +208,18 @@ function zip.list(source)
 end
 
 -- Сумма всех байтов, большого файла тоже по частям.
-local function sum(bytes, size, rest)
+local function sum(bytes, size, rest, step)
     local value = 0
-    for at = 0, size - 1, REST do
-        value = zip.crc(bytes + at, math.min(REST, size - at), value)
+    step = step or REST
+    for at = 0, size - 1, step do
+        value = zip.crc(bytes + at, math.min(step, size - at), value)
         if rest and at > 0 then rest() end
     end
     return value
 end
 
 -- Содержимое файла из списка: байты и сколько их, или nil и причина.
-function zip.unpack(source, item, rest)
+function zip.unpack(source, item, rest, step)
     if item.locked then return nil, 'архив под паролем' end
     local head = text(source, item.at, 30)
     if not head or head:sub(1, 4) ~= 'PK\3\4' then return nil, 'архив повреждён' end
@@ -228,12 +230,12 @@ function zip.unpack(source, item, rest)
         out, size = data, item.packed
     elseif item.method == 8 then
         local ok
-        ok, out, size = pcall(inflate, data, 0, item.packed, item.size, rest)
+        ok, out, size = pcall(inflate, data, 0, item.packed, item.size, rest, nil, step)
         if not ok then return nil, tostring(out) end
     else
         return nil, 'архив сжат незнакомым способом'
     end
-    if size ~= item.size or sum(out, size, rest) ~= item.crc then return nil, 'файл ' .. item.name .. ' повреждён' end
+    if size ~= item.size or sum(out, size, rest, step) ~= item.crc then return nil, 'файл ' .. item.name .. ' повреждён' end
     return out, size
 end
 

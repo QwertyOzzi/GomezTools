@@ -18,6 +18,7 @@ hud.carbase = G.load('hud/carbase', hud) -- общая база машин с Gi
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
 local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос», «Зима» и «Сакура»
 hud.cosmo = cosmo
+hud.weapons = G.load('hud/weapons', hud) -- картинки оружия: как они сейчас называются в файлах игры
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
 local FILES = G.root .. '\\hud'       -- программа: двигатель, страница cef\*.js, библиотеки lib\*.lua
@@ -295,7 +296,7 @@ local function build()
 
     -- Это страница получает перед hud.js: рисование гладких рамок (cef\vector.js) и размеры. HUD сразу
     -- появляется в нужном виде. Нет файла или он упал, HUD работает со старыми рамками.
-    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. theirsCode() end
+    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. hud.weapons.code() .. theirsCode() end
     function env.hudDaily() return daily and daily[1] end
     function env.hudCash() return G.byId.money and G.byId.money.cash() end
 
@@ -612,6 +613,7 @@ function hud.start()
     cosmo.start()
     run = build()
     run.env.lua_thread.create(run.env.main)
+    hud.weapons.start()
 end
 
 local farewell -- что осталось отправить на страницу после выключения
@@ -646,6 +648,10 @@ function hud.tick(now)
         end
         local scale = ok and r.env.HudApi.ready() and hud.cars.code()
         if scale then r.env.HudApi.js(scale) end
+    end
+    if hud.weapons.fresh and r.env.HudApi.ready() then
+        hud.weapons.fresh = nil
+        r.env.HudApi.js(hud.weapons.code())
     end
     cosmo.tick(r, now)
     if hud.online and now >= (r.compareAt or 0) and not isPauseMenuActive() then

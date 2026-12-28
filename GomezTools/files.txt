@@ -1,4 +1,4 @@
-# 1.14.8
+# 1.14.9
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -91,6 +91,7 @@ GomezTools/hud/page.lua
 GomezTools/hud/sakura.bin
 GomezTools/hud/sakura_scene.lua
 GomezTools/hud/sakura_shaders.txt
+GomezTools/hud/weapons.lua
 GomezTools/hud/winter.bin
 GomezTools/hud/winter_scene.lua
 GomezTools/hud/winter_shaders.txt
