@@ -3336,8 +3336,8 @@
         noticeWhat = what;
         noticeEnds = performance.now() + STAYS;
         noticeIcon.innerHTML = CAR_ICONS[what];
-        noticeText.textContent = what === 'fuel' ? (level > 1 ? 'Бензин почти всё' : 'Пора заправиться') : level > 1 ? 'Срочно в сервис' : 'Пора в сервис';
-        noticeValue.textContent = Math.round(value) + (what === 'fuel' ? ' л' : ' HP');
+        noticeText.textContent = what === 'fuel' ? (level > 1 ? '\u0411\u0435\u043d\u0437\u0438\u043d \u043f\u043e\u0447\u0442\u0438 \u0432\u0441\u0451' : '\u041f\u043e\u0440\u0430 \u0437\u0430\u043f\u0440\u0430\u0432\u0438\u0442\u044c\u0441\u044f') : level > 1 ? '\u0421\u0440\u043e\u0447\u043d\u043e \u0432 \u0441\u0435\u0440\u0432\u0438\u0441' : '\u041f\u043e\u0440\u0430 \u0432 \u0441\u0435\u0440\u0432\u0438\u0441';
+        noticeValue.textContent = Math.round(value) + (what === 'fuel' ? ' \u043b' : ' HP');
         noticeBar.style.width = Math.max(4, Math.min(100, part * 100)).toFixed(0) + '%';
         const colors = placeCarNotice();
         const color = level > 1 ? '#ff6b74' : colors[0];
@@ -3393,7 +3393,7 @@
 
     const vehicleNotice = document.createElement('div');
     vehicleNotice.id = 'arizona-vehicle-notice';
-    vehicleNotice.innerHTML = '<div class="notice-title">Состояние автомобиля</div><div class="notice-line notice-hp"></div><div class="notice-line notice-fuel"></div>';
+    vehicleNotice.innerHTML = '<div class="notice-title">\u0421\u043e\u0441\u0442\u043e\u044f\u043d\u0438\u0435 \u0430\u0432\u0442\u043e\u043c\u043e\u0431\u0438\u043b\u044f</div><div class="notice-line notice-hp"></div><div class="notice-line notice-fuel"></div>';
     document.body.appendChild(vehicleNotice);
     const noticeHp = vehicleNotice.querySelector('.notice-hp');
     const noticeFuel = vehicleNotice.querySelector('.notice-fuel');
@@ -3401,8 +3401,8 @@
     function oldCarNotice(sure, now) {
         const key = (sure.hp ? 'hp' : '') + (sure.fuel ? 'fuel' : '');
         if (key) {
-            noticeHp.textContent = sure.hp ? 'Пора в сервис — прочность ' + Math.round(speedoState.hp) + ' HP.' : '';
-            noticeFuel.textContent = sure.fuel ? 'Пора заправиться — осталось ' + Math.round(speedoState.fuel) + ' л.' : '';
+            noticeHp.textContent = sure.hp ? '\u041f\u043e\u0440\u0430 \u0432 \u0441\u0435\u0440\u0432\u0438\u0441 \u2014 \u043f\u0440\u043e\u0447\u043d\u043e\u0441\u0442\u044c ' + Math.round(speedoState.hp) + ' HP.' : '';
+            noticeFuel.textContent = sure.fuel ? '\u041f\u043e\u0440\u0430 \u0437\u0430\u043f\u0440\u0430\u0432\u0438\u0442\u044c\u0441\u044f \u2014 \u043e\u0441\u0442\u0430\u043b\u043e\u0441\u044c ' + Math.round(speedoState.fuel) + ' \u043b.' : '';
             if (key !== oldNoticeKey || now - oldNoticeLast >= 45000) { oldNoticeLast = now; oldNoticeUntil = now + 6000; }
         }
         oldNoticeKey = key;
