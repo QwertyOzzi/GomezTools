@@ -3091,7 +3091,8 @@
                     window.executeCustomEvent(eventName, data);
                 } catch(e) {}
             }
-            return original.apply(this, arguments);
+            const alive = window.__gtAlive; // cef\alive.js: keeps what the page has lost
+            return alive ? alive.pass(original, this, arguments) : original.apply(this, arguments);
         };
     }
 

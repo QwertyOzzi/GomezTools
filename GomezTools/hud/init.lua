@@ -330,6 +330,19 @@ local function build()
         return bannerCode(r) .. code .. ECHO
     end
 
+    -- Сторож страницы (cef\alive.js) починил её: в журнал и в отчёт автору, иначе причину зависания не узнать.
+    local SAID = { error = 'ошибка на странице игры, перезапустил ей окна: %s', late = 'пока было открыто меню Esc, страница игры пропустила: %s. Повторил',
+        toast = 'окно с наградой висело на экране, убрал', dead = 'страница игры зависла ещё до загрузки HUD, отсюда её не починить. Поможет перезаход' }
+    local function pageSaid(value)
+        local text = type(value) == 'table' and SAID[value.kind]
+        if not text then return end
+        text = text:format(U.cut(tostring(value.text or ''), 300))
+        U.log(text)
+        hud.pageLog = hud.pageLog or {}
+        table.insert(hud.pageLog, os.date('%H:%M:%S ') .. text)
+        if #hud.pageLog > 30 then table.remove(hud.pageLog, 1) end
+    end
+
     -- Ответы страницы: замеры браузера (cef\stats.js), подпись места (cef\place.js), спидометр от видеокарты (cef\cosmo.js)
     -- и данные учёта (echo в cef\online.js). Данные
     -- учёта идут кусками: пакет длиннее 4096 байт двигатель не увидит.
@@ -339,6 +352,7 @@ local function build()
             return
         end
         if data.key == 'cosmo' then return cosmo.caught(data.value) end
+        if data.key == 'alive' then return pageSaid(data.value) end
         if data.key == 'place' then
             local list, done = U.json.decode(data.value), hud.onPlace
             hud.onPlace = nil

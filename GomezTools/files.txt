@@ -1,4 +1,4 @@
-# 1.18.1
+# 1.18.2
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -76,6 +76,7 @@ GomezTools/hud/cars.lua
 GomezTools/hud/cars.txt
 GomezTools/hud/cars_page.lua
 GomezTools/hud/carshot.lua
+GomezTools/hud/cef/alive.js
 GomezTools/hud/cef/cosmo.js
 GomezTools/hud/cef/hud.js
 GomezTools/hud/cef/online.js

@@ -4021,8 +4021,8 @@ local function setupBridgeCallbacks(b)
             if arzOnline then arzOnline:handleAction(data) end
         elseif eventName == "online_sync_result" then
             if arzOnline then arzOnline:handleSyncResult(data) end
-        elseif eventName == "set_cef_mode" and type(data) == "table" and (data.key == "stats" or data.key == "online" or data.key == "place" or data.key == "cosmo") then
-            catchFromPage(data) -- [GomezTools] показатели браузера (cef\stats.js), данные учёта (cef\online.js), место (cef\place.js), спидометр (cef\cosmo.js)
+        elseif eventName == "set_cef_mode" and type(data) == "table" and (data.key == "stats" or data.key == "online" or data.key == "place" or data.key == "cosmo" or data.key == "alive") then
+            catchFromPage(data) -- [GomezTools] показатели браузера (cef\stats.js), данные учёта (cef\online.js), место (cef\place.js), спидометр (cef\cosmo.js), ошибки страницы (cef\alive.js)
         elseif eventName == "set_cef_mode" then
             -- [2026-12-21] Вкладка «CEF-Браузер» в /hudmenu. Мы внутри onSendPacket,
             -- поэтому только запоминаем; применение в processDeferredWindowActions().
@@ -5953,6 +5953,10 @@ requestHudInjection = function(reason, opts)
                 installId = myInstallId,
                 isAborted = isPostTransferAborted
             }
+            -- [GomezTools] сторож страницы: чтобы окна Аризоны не зависали на экране. Необязательный, поэтому молча
+            if not isPostTransferAborted() then
+                injectOptionalComponentFile("alive.js", nil, "alive", { generation = myGen, installId = myInstallId, isAborted = isPostTransferAborted, skipRecordFailure = true })
+            end
             injectCustomWidgets(compOpts)
             injectCustomRadar(compOpts)
             -- [GomezTools] menu.js больше не загружаем. Если меню осталось от прошлой версии, убираем его

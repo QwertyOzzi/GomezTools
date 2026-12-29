@@ -162,6 +162,11 @@ function report.make(done)
     for i = 1, math.min(#errors, 5) do
         out[#out + 1] = ('%s [%s] %s: %s'):format(os.date('%H:%M:%S', errors[i].at), errors[i].id or 'core', errors[i].place, U.cut(errors[i].text, 900))
     end
+    if hud and hud.pageLog then
+        out[#out + 1] = ''
+        out[#out + 1] = 'Страница игры:'
+        for _, text in ipairs(hud.pageLog) do out[#out + 1] = text end
+    end
     if #G.advert.log > 0 then
         out[#out + 1] = ''
         out[#out + 1] = 'Реклама Аризоны:'
