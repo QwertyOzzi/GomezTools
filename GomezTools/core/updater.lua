@@ -91,7 +91,23 @@ local function rootOf(list)
     return ''
 end
 
--- Убедиться, что внутри только проект. Ответ { version, files, news, source } или nil и причина.
+-- Подпись автора и ровно те файлы, что в ней перечислены. Сами файлы сверяем в unpackAll, когда распаковали.
+local function sealed(pack)
+    if not pack.sealItem then return nil, 'на нём нет подписи автора. Качай только с ' .. updater.site:gsub('^https://', '') end
+    local text, broken = zip.read(pack.source, pack.sealItem)
+    if not text then return nil, broken end
+    local seal, why = G.seal.open(text)
+    if not seal then return nil, why .. '. Качай только с ' .. updater.site:gsub('^https://', '') end
+    if seal.version ~= pack.version then return nil, 'подпись от версии ' .. seal.version end
+    for _, item in ipairs(pack.files) do
+        if item ~= pack.sealItem and not seal.files[item.name] then return nil, 'автор не подписывал ' .. item.name end
+    end
+    if #pack.files ~= seal.count + 1 then return nil, 'в нём не хватает файлов' end
+    pack.seal = seal
+    return true
+end
+
+-- Убедиться, что внутри только проект. Ответ { version, files, news, source, seal } или nil и причина.
 local function inspect(source)
     local list, why = zip.list(source)
     if not list then return nil, why end
@@ -113,6 +129,7 @@ local function inspect(source)
             pack.files[#pack.files + 1] = item
             if item.name == LOADER then pack.loader = item end
             if item.name == 'GomezTools/NEWS.md' then pack.newsItem = item end
+            if item.name == G.seal.file then pack.sealItem = item end
         end
     end
     if not pack.loader then return nil, 'в нём нет GomezTools.lua' end
@@ -120,6 +137,8 @@ local function inspect(source)
     if not loader then return nil, reason end
     pack.version = versionOf(loader)
     if not pack.version then return nil, 'не видно номера версии' end
+    local good, trouble = sealed(pack)
+    if not good then return nil, trouble end
     pack.news = newsAfter(pack.newsItem and zip.read(source, pack.newsItem), G.version)
     return pack
 end
@@ -150,6 +169,9 @@ local function unpackAll(pack, folder)
     for _, item in ipairs(pack.files) do
         local data, size = zip.unpack(pack.source, item, rest)
         if not data then return nil, size end
+        if item ~= pack.sealItem and G.seal.hash(data, size) ~= pack.seal.files[item.name] then
+            return nil, ('Файл %s не такой, какой подписал автор'):format(item.name)
+        end
         if item.name:find('%.lua$') then
             local good, reason = compiles(item.name, ffi.string(data, size))
             if not good then return nil, reason end
@@ -547,6 +569,7 @@ function updater.back(info)
             end
         end
         if not whole then return nil, 'В копии нет GomezTools.lua' end
+        if newer('1.19', info.version) then G.store.unseal() end
         return names, info.path
     end, info.path)
 end

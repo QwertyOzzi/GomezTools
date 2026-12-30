@@ -102,7 +102,7 @@ local function drawState()
     ui.value('Аккаунт', nil, account.online and ('%s, id %d'):format(account.nick, account.id) or 'не в игре', account.online and 'text' or 'text2')
     ui.value('Сервер', nil, account.server and account.server ~= '' and account.server or '—')
     ui.value('UID', 'Скрипт сам узнаёт его командой /id после спавна', account.uid and tostring(account.uid) or '—', nil, 'mono')
-    if ui.action('Папка проекта', 'Файл data\\secrets.json с паролем OBS и токенами никому не отправляй', 'Открыть') then
+    if ui.action('Папка проекта', 'Папку data никому не отправляй: в ней журнал денег, чат и твои настройки', 'Открыть') then
         G.win.open(G.win.ansiToUtf8(G.root))
     end
     ui.section('Сообщить о проблеме')

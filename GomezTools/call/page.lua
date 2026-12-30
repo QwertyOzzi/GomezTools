@@ -147,7 +147,7 @@ local function drawTelegram()
     local S = ui.S
     ui.section('Телеграм')
     local secret = telegram.secret
-    ui.row('Токен бота', 'Его даёт @BotFather. Хранится у тебя в data\\secrets.json', 380 * S, 28 * S, function(x, y, w)
+    ui.row('Токен бота', 'Его даёт @BotFather. Хранится зашифрованным у тебя', 380 * S, 28 * S, function(x, y, w)
         local text = ui.inputAt('##tgtoken', x, y, w - 100 * S, secret.token, { password = true, max = 90 })
         if text then telegram.setToken(text) end
         if ui.buttonAt('##tgcheck', x + w - 92 * S, y, 92 * S, 'Проверить') then telegram.check() end

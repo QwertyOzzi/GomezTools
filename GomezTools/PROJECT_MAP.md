@@ -17,6 +17,7 @@ GomezTools\
   core\                 общая часть, ей пользуются все блоки
     win.lua             функции Windows (все объявления ffi в одном месте)
     util.lua            кодировки, строки, время, файлы, JSON
+    seal.lua            подпись сборки (seal.txt) и шифрование паролей и токенов
     store.lua           настройки: data\settings.json и data\secrets.json
     theme.lua           цвета и размеры, акцент берётся из HUD
     roots.lua           грузится первым: держит тех, кто создал потоки и обработчики, иначе Ctrl+R роняет MoonLoader
@@ -90,7 +91,7 @@ GomezTools\
                         с игрой, sender.js работа на форуме, page.js панель на форуме, core.js ответы форума
   data\                 всё накопленное, создаётся само
     settings.json       настройки всех блоков
-    secrets.json        пароль OBS, токены ВК и Телеграма. НИКОМУ НЕ ОТПРАВЛЯТЬ
+    secrets.json        пароль OBS, токены ВК и Телеграма, зашифрованы Windows. ВСЁ РАВНО НИКОМУ НЕ ОТПРАВЛЯТЬ
     hud\cef\            итоги дня прежнего HUD (daily_money.json) и настройки HUD
     hud\font.woff       шрифт цифр HUD, hud\logo.png лого сервера: твои копии, в проекте их нет
     money\              журнал денег, папка на каждый аккаунт

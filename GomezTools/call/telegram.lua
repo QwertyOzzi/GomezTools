@@ -1,5 +1,5 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Телеграм: свой бот пишет тебе, когда игра свёрнута. Токен лежит в data\secrets.json.
+-- Телеграм: свой бот пишет тебе, когда игра свёрнута. Токен лежит в data\secrets.json, зашифрован.
 local G, call = ...
 local U = G.util
 

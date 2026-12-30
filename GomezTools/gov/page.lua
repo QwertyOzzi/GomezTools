@@ -230,7 +230,7 @@ local function drawDirect()
     end
     ui.slide('Обновлять раз в', nil, cfg, 'vkInterval', 30, 300, 10, '%d с', 200)
     ui.gap(8)
-    ui.card('Токен даёт доступ к аккаунту. Он лежит в data\\secrets.json, этот файл никому не отправляй.', 'warn')
+    ui.card('Токен даёт доступ к аккаунту. Хранится он зашифрованным, но сам токен никому не показывай.', 'warn')
     ui.note(kf.status, kf.ok and 'text2' or 'err')
 end
 

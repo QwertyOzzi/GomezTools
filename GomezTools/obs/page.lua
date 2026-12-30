@@ -135,7 +135,7 @@ local function drawLink()
     end
     ui.field('Адрес', 'OBS на этом же компьютере: 127.0.0.1. На другом: его IP', cfg.main, 'host', { max = 64, trim = true })
     ui.field('Порт', 'По умолчанию 4455', cfg.main, 'port', { digits = true, max = 5, low = 1, high = 65535, font = 'mono' })
-    ui.row('Пароль', 'Хранится в data\\secrets.json, этот файл никому не отправляй', 268 * S, 28 * S, function(x, y, w)
+    ui.row('Пароль', 'Хранится зашифрованным, на другом компьютере не откроется', 268 * S, 28 * S, function(x, y, w)
         local new = ui.inputAt('##password', x, y, w - 100 * S, obs.secret.password, { max = 128, password = not showPassword })
         if new then
             obs.secret.password = new

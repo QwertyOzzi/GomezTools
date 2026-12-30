@@ -1,4 +1,4 @@
-# 1.18.2
+# 1.19
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -36,6 +36,7 @@ GomezTools/core/post.lua
 GomezTools/core/report.lua
 GomezTools/core/restart.lua
 GomezTools/core/roots.lua
+GomezTools/core/seal.lua
 GomezTools/core/snow.lua
 GomezTools/core/store.lua
 GomezTools/core/theme.lua
@@ -126,3 +127,4 @@ GomezTools/obs/page.lua
 GomezTools/obs/proof.lua
 GomezTools/obs/thumbs.lua
 GomezTools/obs/thumbs.ps1
+GomezTools/seal.txt
