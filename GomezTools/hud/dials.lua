@@ -9,6 +9,7 @@ local dials = {}
 local SIZES = { big = 186, mid = 78, small = 40 } -- какого размера буквы в атласе
 local BAD = { 1, 0.48, 0.47 }
 local ink = look.ink
+local WHITE = { 1, 1, 1 }
 
 local function part(x) return x < 0 and 0 or x > 1 and 1 or x end
 local function mix(a, b, t) return a + (b - a) * t end
@@ -48,7 +49,21 @@ local function bar(x, y, w, value, unit, c)
     draw.bar(x + 1.5, y + 1.5, max(9, (w - 3) * value), 8, 4, unit, c[1] * 0.7, c[2] * 0.7, c[3] * 0.7, 1, c[1], c[2], c[3], 1)
 end
 
-local WHITE = { 1, 1, 1 }
+-- Стиль езды плашкой над скоростью, дрифт такой же справа. Цвета одни на все приборки, чтобы узнавать их не читая.
+local STYLE = { SPORT = { 1, 0.45, 0.33 }, COMFORT = { 0.50, 0.95, 0.82 }, DRIFT = { 1, 0.80, 0.36 } }
+function dials.badge(text, x, y, unit)
+    for char in text:gmatch('.') do if not draw.glyphs.small[char] then return end end
+    local c = STYLE[text] or look.word or WHITE
+    local w = letters(text, 'small', 0, 34, 'left', function() end) + 40
+    draw.bar(x - w / 2 - 2, y - 2, w + 4, 44, 22, unit, c[1], c[2], c[3], 0.85, c[1], c[2], c[3], 0.85)
+    draw.bar(x - w / 2, y, w, 40, 20, unit, c[1] * 0.10, c[2] * 0.10, c[3] * 0.10, 1, c[1] * 0.22, c[2] * 0.22, c[3] * 0.22, 1)
+    write(text, 'small', x, y + 32, 34, 'center', c)
+end
+function dials.mode(mode, unit)
+    if not mode then return end
+    if mode.style then dials.badge(mode.style, 600, 296, unit) end
+    if mode.drift then dials.badge('DRIFT', 1210, 296, unit) end
+end
 
 function dials.paint(car, S, unit)
     local X, Y, speed = 476, 480, ('%d'):format(floor(S.v + 0.5))
@@ -86,6 +101,7 @@ function dials.paint(car, S, unit)
         icon('pump', 1152, 481, badFuel and BAD or look.pump, badFuel and pulse or 1)
         bar(1130, 526, 352, part(fuel / tank), unit, badFuel and BAD or look.fuel)
     end
+    dials.mode(car.mode, unit)
     icon('door', 820, 270, car.doors and look.door or look.off, car.doors and 1 or 0.34)
     icon('lamp', 900, 270, car.lights and look.lamp or look.off, car.lights and 1 or 0.34)
     icon('engine', 980, 270, car.engine and look.engine or look.off, car.engine and 1 or 0.34)

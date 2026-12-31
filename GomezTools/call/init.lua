@@ -27,6 +27,7 @@ local SAME = 12       -- тот же человек с тем же тексто�
 local TALK = 15       -- писал сам туда же столько секунд назад: значит, разговор уже идёт
 local KEEP = 12       -- строк в списке последних
 local PER_MINUTE = 6  -- больше сообщений в Телеграм не шлём
+local RETRY, TRIES = 60, 20 -- про обрыв: пропал интернет, значит, и Телеграм не ответит, поэтому пробуем ещё
 
 --------------------------------------------------------------------- набор имён
 
@@ -48,7 +49,7 @@ end
 
 -- «Не меня»: больше на это слово не отзываться.
 function call.exclude(item)
-    local word = U.lower(item.word)
+    local word = U.lower(item.word):gsub('[,;]', ' ') -- запятая в списке разделяет слова
     cfg.skip = cfg.skip == '' and word or cfg.skip .. ', ' .. word
     item.excluded = true
     G.store.save()
@@ -73,8 +74,8 @@ local function toTelegram(item, html, text)
     while sentAt[1] and now - sentAt[1] > 60 do table.remove(sentAt, 1) end
     if #sentAt >= PER_MINUTE then return end
     sentAt[#sentAt + 1] = now
-    item.sent = 'отправляю в Телеграм…'
-    telegram.rich(html, text, function(ok) item.sent, item.failed = ok and 'ушло в Телеграм' or 'Телеграм не ответил', not ok end)
+    item.sent, item.failed, item.sending = 'отправляю в Телеграм…', nil, true
+    telegram.rich(html, text, function(ok) item.sending, item.sent, item.failed = nil, ok and 'ушло в Телеграм' or 'Телеграм не ответил', not ok end)
 end
 
 local function signature()
@@ -181,27 +182,73 @@ G.events.samp('call', 'onSendCommand', function(text)
     if word == 's' or word == 'c' or word == 'w' or word == 'b' or word == 'm' then talkedAt.say = os.clock() end
 end)
 
------------------------------------------------------------------ связь пропала
+------------------------------------------------------------- выкинуло с сервера
 
-account.on('call', 'leave', function()
-    call.shown, missed = nil, nil
-    if not cfg.lost or not away() then return end
-    local item = { nick = 'Связь с сервером пропала', where = '', text = 'Последнее в чате: —', time = os.date('%H:%M'), at = os.time(), kind = 'lost' }
-    local last = G.lines.recent(1)[1]
-    if last then item.text = 'Последнее в чате: ' .. last.text end
-    remember(item)
-    if cfg.blink then G.win.flash() end
-    sound(cfg.volume)
-    local head, tail = '<b>Выкинуло с сервера</b>\n', '\n' .. signature()
+local TITLE = { kick = 'Выкинуло с сервера', lost = 'Пропала связь с сервером' }
+
+-- За что: сервер пишет это в чат прямо перед тем, как закрыть соединение. Пишет не всегда.
+local WHY = { 'вы были кикнуты', 'отключены от сервера', 'вы бездействовали', 'завершаем сессию', 'сессия завершена', 'забанен', 'заблокирован',
+    'уже авторизирован', 'сменили свой никнейм', '^ошибка %d+$' }
+local function reason()
+    local nick, list = U.lower(account.nick or ''), G.lines.recent(15)
+    for i = #list, 1, -1 do
+        local text = U.lower(list[i].text)
+        if os.time() - list[i].at > 10 then return end
+        if nick ~= '' and text:find('кикнул', 1, true) and text:find(nick, 1, true) then return list[i].text end
+        if not G.lines.speaker(list[i].text) then
+            for _, word in ipairs(WHY) do if text:find(word) then return list[i].text end end
+        end
+    end
+end
+
+local unsent -- последний обрыв, пока о нём не сказали: { item, at, left }
+
+local function writeLost(item)
+    if item.html then return toTelegram(item, item.html, item.plain) end -- не дошло с первого раза
+    local head, tail = ('<b>%s</b>\n'):format(item.nick), '\n' .. signature()
     local rows = { { 'Кем играл', telegram.html(account.nick or '') } }
     if account.server ~= '' then rows[2] = { 'Сервер', telegram.html(account.server) } end
+    rows[#rows + 1] = { 'Во сколько', item.time }
     local money = G.byId.money
     if money and money.running and money.visit then for _, row in ipairs(money.visit(account.nick, account.server)) do rows[#rows + 1] = row end end
     for i, row in ipairs(rows) do rows[i] = ('<tr><td>%s</td><td align="right"><b>%s</b></td></tr>'):format(row[1], row[2]) end
     local html = {}
     for _, line in ipairs(G.lines.recent(5)) do html[#html + 1] = '<p>' .. telegram.html(line.text) .. '</p>' end
-    toTelegram(item, ('<h4>Выкинуло с сервера</h4><table bordered striped>%s</table>%s'):format(table.concat(rows), fold('Последнее в чате', table.concat(html))), head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail)
+    item.html = ('<h4>%s</h4>%s<table bordered striped>%s</table>%s'):format(item.nick, item.why and '<blockquote>' .. telegram.html(item.why) .. '</blockquote>' or '',
+        table.concat(rows), fold('Последнее в чате', table.concat(html)))
+    item.plain = head .. telegram.fit(telegram.html(item.text), head .. tail) .. tail
+    toTelegram(item, item.html, item.plain)
+end
+
+-- how: 'kick', 'lost' или nil, если связь закончил не сервер. Тогда при открытой игре молчим: это ты сам.
+local function lost(how)
+    local gone = away()
+    if not cfg.lost or G.events.left() or not gone and not how then return end
+    local last = G.lines.recent(1)[1]
+    local item = { nick = TITLE[how] or TITLE.lost, where = '', why = reason(), time = os.date('%H:%M'), at = os.time(), kind = 'lost' }
+    item.text = item.why or 'Последнее в чате: ' .. (last and last.text or '—')
+    remember(item)
+    if gone and cfg.blink then G.win.flash() end
+    if gone or cfg.always and not G.lines.slept() then
+        sound(cfg.volume)
+        writeLost(item)
+        unsent = { item = item, at = os.clock() + RETRY, left = TRIES }
+    end
+    return item
+end
+
+account.on('call', 'leave', function(how)
+    call.shown, missed = nil, nil
+    lost(how)
 end)
+
+-- Не дошло: пробуем ещё, пока не ответят.
+local function insist(now)
+    if not unsent or now < unsent.at or unsent.item.sending then return end
+    if not unsent.item.failed or unsent.left <= 0 then unsent = nil return end
+    unsent.at, unsent.left = now + RETRY, unsent.left - 1
+    writeLost(unsent.item)
+end
 
 local page = G.load('call/page', call)
 
@@ -210,6 +257,8 @@ return {
     about    = 'Скажет, когда твоё имя написали в чат, рацию или СМС, даже с ошибкой',
     draw     = page.draw,
     telegram = telegram, -- через него же шлёт итог дня блок «Заработок»
+    write    = write,    -- сами сообщения, чтобы их можно было послать на пробу
+    lost     = lost,
     usage    = 'любой текст: проверить, отзовётся ли на него',
     anyWord  = function(text)
         local hit = call.try(text)
@@ -219,6 +268,7 @@ return {
     start    = function() if cfg.telegram then telegram.start() end end,
     tick     = function(now)
         telegram.tick(now)
+        insist(now)
         if not away() then since, late = nil, {} else since = since or now end
         if since and now - since > 5 and not G.lines.slept() then alive = true end
         while late[1] and now >= late[1].at do write(table.remove(late, 1).item) end
@@ -228,5 +278,5 @@ return {
         end
     end,
     interval = 0.2,
-    stop     = function() call.shown, missed, late = nil, nil, {} G.win.sound(nil) end,
+    stop     = function() call.shown, missed, late, unsent = nil, nil, {}, nil G.win.sound(nil) end,
 }

@@ -11,8 +11,8 @@ local nav = { query = '', WIDE = 218, HEAD = 62 }
 
 -- Раздел, которого здесь нет (новый блок), встанет в последнюю группу.
 local GROUPS = {
-    { 'На экране', { 'hud', 'online', 'nicks' } },
-    { 'В игре', { 'money', 'call', 'afk', 'obs' } },
+    { 'На экране', { 'hud', 'dialogs', 'online', 'nicks' } },
+    { 'В игре', { 'money', 'tune', 'call', 'afk', 'obs' } },
     { 'Фракция', { 'gov', 'forum' } },
     { 'Ещё', {} },
 }

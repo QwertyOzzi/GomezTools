@@ -43,6 +43,7 @@
         const oldNotice = document.getElementById('arizona-vehicle-notice');
         if (oldNotice) oldNotice.remove();
         if (hudPlates) hudPlates.stop(); // [GomezTools]
+        if (effects) effects.stop(); // [GomezTools]
         document.body.classList.remove('gt-vector');
         intervals.forEach(id => window.clearInterval(id));
         timeouts.forEach(id => window.clearTimeout(id));
@@ -81,9 +82,10 @@
     document.body.classList.remove('hud-editing-hud', 'hud-editing-elements', 'hud-editor-active');
 
     // [GomezTools] Smooth frames and the size of the HUD: cef\vector.js, loaded right before this file.
-    // Its settings come from the menu: window.__gtLook = { on, size, speedo }, sizes in percent.
+    // Its settings come from the menu: window.__gtLook = { on, size, speedo, fx }, sizes in percent.
     const smooth = window.__gtVector || null;
     const gtLook = Object.assign({ on: true, size: 100, speedo: 100, oldNotice: false }, window.__gtLook);
+    const effects = window.__gtEffects || null; // cef\effects.js: how long elixirs still work
     const gtIcon = name => (smooth && smooth.icons[name]) || '';
     // The numbers use the font of Arizona's own interface. It has its owners, so the project does not carry it: we take
     // the copy the user keeps in data\hud\font.woff (see hud\init.lua) or the one this page has already declared.
@@ -1551,6 +1553,14 @@
         #my-custom-speedo#my-custom-speedo .speedo-mileage-text {
             white-space: nowrap; font-size: 9px !important; letter-spacing: 0 !important;
         }
+        #my-custom-speedo#my-custom-speedo .speedo-mode { position: absolute; top: 18px; right: 12px; display: flex; gap: 3px; }
+        #my-custom-speedo#my-custom-speedo .speedo-mode b {
+            padding: 1px 5px; border-radius: 6px; font: 700 8.5px/1.25 'Montserrat', sans-serif; letter-spacing: .4px; white-space: nowrap;
+            color: #dff3f1; background: rgba(8, 14, 20, .72); box-shadow: inset 0 0 0 1px currentColor;
+        }
+        #my-custom-speedo#my-custom-speedo .speedo-mode .speedo-mode-sport { color: #ff7354; }
+        #my-custom-speedo#my-custom-speedo .speedo-mode .speedo-mode-comfort { color: #80f2d1; }
+        #my-custom-speedo#my-custom-speedo .speedo-mode .speedo-mode-drift { color: #ffcc5c; }
         #my-custom-speedo#my-custom-speedo .speedo-bottom-bars {
             width: 100% !important; min-width: 0;
         }
@@ -1964,6 +1974,7 @@
     speedo.className = 'speedo-hidden';
     speedo.innerHTML = `
         <canvas class="arz-snow" width="300" height="150" aria-hidden="true"></canvas>
+        <span id="speedo-mode" class="speedo-mode"></span>
         <!-- CUSTOM RECTANGULAR CYBER SPEEDOMETER -->
         <div class="speedo-top-bar">
                 <div id="speedo-rpm-fill" class="speedo-rpm-fill"></div>
@@ -2805,6 +2816,7 @@
         dom.fuelVal = document.getElementById('speedo-fuel-val');
         dom.fuelFill = document.getElementById('speedo-fuel-fill');
         dom.mileage = document.getElementById('speedo-mileage');
+        dom.mode = document.getElementById('speedo-mode');
         dom.indDoor = document.getElementById('speedo-ind-door');
         dom.indLights = document.getElementById('speedo-ind-lights');
         dom.indEngine = document.getElementById('speedo-ind-engine');
@@ -3056,12 +3068,15 @@
         container.appendChild(rules);
         hudPlates = smooth.plates(container, () => ({ on: gtLook.on, style: hudStyleNum }));
     }
+    if (effects) effects.mount(container, () => { if (hudPlates) hudPlates.draw(); });
     window.setHudLook = cfg => {
         if (cfg && typeof cfg === 'object') Object.assign(gtLook, cfg);
         const size = value => String(Math.min(Math.max(Number(value) || 100, 50), 200) / 100);
         document.body.classList.toggle('gt-vector', !!(smooth && gtLook.on));
+        container.classList.toggle('gt-nofx', gtLook.fx === false);
         container.style.setProperty('--gt-size', size(gtLook.size));
         speedo.style.setProperty('--gt-size', size(gtLook.speedo));
+        container.style.marginTop = Math.min(Math.max(Number(gtLook.push) || 0, 0), 120) + 'px'; // room for the strip above, hud\strip.lua
         if (hudPlates) hudPlates.draw();
     };
     window.setHudLook();
@@ -3114,6 +3129,7 @@
                 val = data[0];
             }
 
+            if (effects && effects.take(eventName, val)) return; // [GomezTools]
             if (['event.arizonahud.playerGreenZone', 'event.arizonahud.greenZone', 'event.hudViceCity.updateGreenZone'].includes(eventName)) {
                 window.setHudGreenZone(val);
                 return;
@@ -3252,7 +3268,21 @@
 
     // [GomezTools] hud\cars.lua knows how fast this very car goes and its best HP: the colours and the bar follow that.
     let carTop = 650, carKnown = true, carHp = 0;
-    window.__gtCar = (top, known, hp) => {
+    // [GomezTools] driving style: SPORT, COMFORT and whether drift is on. Empty: not known.
+    function showMode(style, drift) {
+        if (!dom.mode) return;
+        const list = (style ? [style] : []).concat(drift ? ['DRIFT'] : []);
+        if (!changed('mode', list.join())) return;
+        dom.mode.textContent = '';
+        for (const text of list) {
+            const one = document.createElement('b');
+            one.textContent = text;
+            one.className = 'speedo-mode-' + text.toLowerCase();
+            dom.mode.appendChild(one);
+        }
+    }
+    window.__gtCar = (top, known, hp, style, drift) => {
+        showMode(style, drift);
         carTop = top > 0 ? top : 650;
         carKnown = !!known;
         carHp = hp > 0 ? hp : 0;

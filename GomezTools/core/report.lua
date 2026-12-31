@@ -1,6 +1,6 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Отчёт для автора: версия, что включено, последние ошибки и сколько тулс берёт у игры. Собирается только по кнопке и
--- никуда сам не уходит: ложится в буфер обмена и в data\report.txt, отправляешь ты.
+-- Отчёт для автора: версия, что включено, последние ошибки и сколько тулс берёт у игры. По кнопке ложится в буфер
+-- обмена и в data\report.txt, отправляешь ты. Тот же текст без замеров берёт core\letters.lua для писем о поломках.
 -- Ников, чата, денег, UID, адресов и токенов в нём быть не должно, поэтому весь текст в конце проходит через clean.
 local G = ...
 local U, win = G.util, G.win
@@ -111,19 +111,35 @@ local function about(block)
     return ok and type(status) == 'table' and type(status.text) == 'string' and status.text or block.running and 'работает' or 'не запущен'
 end
 
-function report.make(done)
-    local out = {}
-    local function line(name, fn) -- одна поломка не должна оставить без всего отчёта
+local function writer(out)
+    return function(name, fn) -- одна поломка не должна оставить без всего отчёта
         local ok, text = pcall(fn)
         if ok and not text then return end
         out[#out + 1] = (name and name .. ': ' or '') .. (ok and tostring(text) or 'не узнал')
     end
+end
+
+local function game(line)
     line(nil, function() return ('GomezTools %s%s, отчёт от %s'):format(G.version, G.updater.cfg.beta and ', бета-канал' or '', os.date('%d.%m.%Y %H:%M')) end)
     line('Игра', function()
         local chat = G.native.chatModule() and G.native.chatVersion() or 'нет'
         return ('MoonLoader %s, чат Аризоны %s, интерфейс %s'):format(tostring(getMoonloaderVersion()), chat, G.byId.hud and G.byId.hud.weapons and G.byId.hud.weapons.sign or '?')
     end)
     line('Экран', function() local w, h = getScreenResolution() return ('%dx%d, размер меню %d%%'):format(w, h, G.theme.config.menu) end)
+end
+
+-- Только про игру, без блоков и ошибок
+function report.game()
+    local out = {}
+    game(writer(out))
+    return report.clean(table.concat(out, '\r\n'))
+end
+
+-- done: замер, его может и не быть
+function report.build(done)
+    local out = {}
+    local line = writer(out)
+    game(line)
     line('Плашки в чате', function() local why = G.plates.why() return why or 'есть' end)
     if done and done.frames > 0 then
         local time = done.last - done.from
@@ -172,7 +188,11 @@ function report.make(done)
         out[#out + 1] = 'Реклама Аризоны:'
         for _, text in ipairs(G.advert.log) do out[#out + 1] = text end
     end
-    report.text = report.clean(table.concat(out, '\r\n'))
+    return report.clean(table.concat(out, '\r\n'))
+end
+
+function report.make(done)
+    report.text = report.build(done)
     report.at = os.time()
     U.fs.write(FILE, '\239\187\191' .. report.text)
     report.copy()

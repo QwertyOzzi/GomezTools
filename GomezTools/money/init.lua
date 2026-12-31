@@ -14,7 +14,7 @@ local floor, abs, max, min = math.floor, math.abs, math.max, math.min
 -- report: итог дня в Телеграм, look: карточкой ('card') или текстом, live и cards: карточка «Сегодня», см. card.lua.
 -- check: сумма в банковском чеке уже вместе с прибавкой ('after') или ещё без неё ('before'), узнаём сами.
 local cfg = G.store.section('money', { count = 'all', own = true, small = 1000, hud = 'net', goal = 0, save = 0,
-    report = true, reported = '', look = 'card', live = true, cards = {}, keep = 'year', taught = {}, imported = false, check = '' })
+    report = true, reported = '', look = 'card', live = true, cards = {}, drawn = false, keep = 'year', taught = {}, imported = false, check = '' })
 cfg.bank = nil -- настройка из 1.11, вместо неё count
 local M = { cfg = cfg, title = 'Заработок', about = 'Журнал денег: откуда пришли, куда ушли и сколько в час', interval = 0.1 }
 
@@ -33,6 +33,7 @@ local cur          -- { book, fresh, zero, since } кто сейчас в игр
 local early        -- сумма, которая пришла раньше, чем стало известно, кто в игре
 local pending = {} -- перемены, которые ждут объяснения
 local heard = {}   -- последние строки сервера
+local tip          -- последняя примета, которая бывает раньше денег: колонка на заправке
 local missed = {}  -- строки про твои деньги, а на руках ничего не поменялось: видимо, платил со счёта
 local seq = 0      -- порядковый номер события: когда игра спала, время у всех одно, а порядок верный
 
@@ -157,6 +158,17 @@ local function short(text) return U.cut(words.bare(text), 110) end
 
 local newOp
 
+-- Строка перед этой, в которой сервер написал подробности: что именно сдал в ломбард.
+local function partOf(line, id)
+    for i = #heard, 1, -1 do
+        local other = heard[i]
+        if other.seq < line.seq and other.part and other.part.id == id and not other.used then
+            if not other.part.many then use(other) end
+            return other.part
+        end
+    end
+end
+
 -- Объяснить операцию строкой. exact: сумма в ней та же самая.
 local function explain(op, line, exact)
     use(line)
@@ -164,10 +176,11 @@ local function explain(op, line, exact)
     local found = line.found
     if found and found.salary and check then check.paid = true end -- зарплату выдали наличными
     if found and (exact or found.fee) then
-        op.kind, op.title, op.detail, op.who, op.near = found.kind, found.title, found.detail, found.who, nil
+        local part = found.part and partOf(line, found.part) or found
+        op.kind, op.title, op.detail, op.who, op.near = found.kind, part.title, part.detail, found.who, nil
         return commit(op)
     end
-    local kind, title = words.guess(line.text)
+    local kind, title = words.guess(line.text, op.sum)
     if kind and (exact or #sumsOf(line) == 0 and words.mine(line.text)) then -- другая сумма в строке: она не про это
         op.kind, op.title, op.detail = kind, title or words.kind(kind).name, op.near
     elseif exact then
@@ -232,6 +245,31 @@ local function together(op)
     end
 end
 
+-- Суммы никто не назвал, но по строке и так ясно, за что деньги: реклама в VIP-чате, мастерская, колонка на заправке.
+local function byCue(op)
+    local best, bestFar, sale, percent
+    for _, line in ipairs(heard) do
+        local far, one = abs(line.at - op.at), line.cue
+        if op.slept and abs(line.seq - op.seq) <= 3 or not op.slept and far <= NEAR then
+            if one and not one.before and (not line.used or one.many) and (one.sign > 0) == (op.sum > 0) and (not best or far < bestFar) then
+                best, bestFar = line, far
+            end
+            if not line.used and op.sum < 0 and not sale then
+                percent = words.discount(line.text, op.sum)
+                sale = percent and line
+            end
+        end
+    end
+    if not best and tip and not tip.used and (tip.cue.sign > 0) == (op.sum > 0) and op.at - tip.at <= tip.cue.before and tip.seq < op.seq then best = tip end
+    if not best and not sale then return false end
+    if best then use(best) end
+    if sale then use(sale) end
+    local one = best and best.cue or { kind = 'buy', title = 'Покупка' }
+    op.kind, op.title, op.detail = one.kind, one.title, sale and ('скидка семьи %d%%'):format(percent) or one.detail
+    commit(op)
+    return true
+end
+
 -- Из суммы в строке могли ещё вычесть комиссию.
 local function afterFee(op, line)
     local found = line.found
@@ -242,11 +280,12 @@ end
 
 -- Точной суммы никто не назвал: берём ближнюю строку сервера. Непохожа на причину: пишем в «Другое».
 local function settle(op)
-    if split(op) or together(op) then return end
+    if split(op) or together(op) or byCue(op) then return end
     local best, bestScore
     for _, line in ipairs(heard) do
         local far, apart = abs(line.at - op.at), abs(line.seq - op.seq)
-        if not line.used and (far <= NEAR and not op.slept or apart <= 2) and not words.noise(line.text) then
+        local astray = line.cue and (line.cue.sign > 0) ~= (op.sum > 0) -- ясно, что строка про другое
+        if not line.used and not astray and (far <= NEAR and not op.slept or apart <= 2) and not words.noise(line.text) then
             local own, sums = words.mine(line.text), #sumsOf(line) > 0
             local score = apart + (line.src == 'chat' and 0.5 or 0)
             if afterFee(op, line) then
@@ -256,7 +295,7 @@ local function settle(op)
             elseif sums and not own then
                 score = score + 10
             end
-            local fair = sums or words.tells(line.text, op.sum) -- отказ или трата, а деньги пришли: строка не про них
+            local fair = sums and not words.against(line.text, op.sum) or words.tells(line.text, op.sum) -- отказ или трата, а деньги пришли: строка не про них
             if (own or sums) and fair and (not best or score < bestScore) then best, bestScore = line, score end
         end
     end
@@ -430,7 +469,15 @@ function unseen(one)
     if extra and extra ~= 0 and cfg.check ~= '' then
         local why = paid(lines, extra)
         for _, one in ipairs(why or {}) do explain(newOp(one[2], { acc = true, found = true }), one[1], true) end
-        if not why then commit(newOp(extra, { detail = 'изменился счёт в банке, в чате причины нет', acc = true, found = true })) end
+        if not why then
+            local fields = { detail = 'изменился счёт в банке, в чате причины нет', acc = true, found = true }
+            if (mine.seen or 0) < (mine.login and mine.login.at or 0) then -- прошлый раз счёт видели ещё до этого входа
+                fields.kind, fields.title, fields.detail = 'away', 'Без тулса', 'счёт в банке изменился, пока тебя не было'
+            elseif extra > 0 and extra <= plus * 1.1 then -- PayDay с каждым часом чуть больше, чем в чеке, или прошлый чек не видели
+                fields.kind, fields.title, fields.detail = 'payday', 'Доплата к PayDay', 'пришла на счёт, в чате о ней ничего'
+            end
+            commit(newOp(extra, fields))
+        end
     end
 end
 
@@ -453,15 +500,19 @@ local function bankLine(line)
     return true
 end
 
-local function hear(text, src)
+-- advert: это твоё объявление в VIP-чате, суммы в нём твои слова, а не деньги.
+local function hear(text, src, advert)
     if not cur or text == '' then return end
     seq = seq + 1
     local now = os.clock()
-    local line = { seq = seq, at = now, text = text, src = src, key = lines.key(text) }
+    local line = { seq = seq, at = now, text = text, src = src, key = lines.key(text), cue = advert or words.cue(text), part = not advert and words.part(text) or nil }
+    if line.cue and line.cue.who and line.cue.who ~= cur.book.nick then line.cue = nil end
+    if line.cue and line.cue.before then tip = line end
+    if advert then line.sums = {} end
     while heard[1] and (now - heard[1].at > HOLD or #heard >= 60) do M.miss(table.remove(heard, 1)) end
     heard[#heard + 1] = line
     pair(line)
-    if not text:find('%d') then return end
+    if advert or not text:find('%d') then return end
     if not bankLine(line) then
         line.found = words.read(text, src == 'chat')
         if line.found and line.found.acc then
@@ -478,7 +529,11 @@ local function hear(text, src)
     end
 end
 
-lines.on('money', function(text, _, item) if not item then hear(text, 'samp') end end)
+lines.on('money', function(text, _, item)
+    if not item then return hear(text, 'samp') end
+    local advert = cur and item.nick == cur.book.nick and words.advert(item.text)
+    if advert then hear(item.text, 'samp', advert) end
+end)
 lines.onShown('money', function(text) hear(text, 'chat') end)
 
 -- Окно статистики /stats открыли сами: заодно узнаём про банк.
@@ -521,7 +576,7 @@ local function close()
     if cur.fresh and cur.zero then baseline(0) end
     cur.book.last = { at = os.time(), boot = boot() }
     cur.book.dirty = true
-    cur, early, heard, missed = nil, nil, {}, {}
+    cur, early, tip, heard, missed = nil, nil, nil, {}, {}
     refresh()
 end
 
@@ -618,6 +673,25 @@ end
 
 ---------------------------------------------------------------------- перенос старого
 
+-- Старая запись, у которой осталась строка чата: читаем её заново нынешними правилами.
+local function again(op)
+    local near, whole = op.near, op.detail == op.near -- whole: в строке была эта самая сумма или она узнана по словам
+    local found, one = whole and words.read(near), op.kind == 'other' and words.cue(near)
+    if found and (found.sign > 0) == (op.sum > 0) and not found.acc then
+        op.kind, op.title, op.detail, op.near = found.kind, found.title, found.detail, nil
+    elseif one and not one.who and (one.sign > 0) == (op.sum > 0) then
+        op.kind, op.title, op.detail, op.near = one.kind, one.title, one.detail, nil
+    elseif op.kind == 'other' and words.discount(near, op.sum / (op.n or 1)) then
+        op.kind, op.title, op.detail, op.near = 'buy', 'Покупка', ('скидка семьи %d%%'):format(words.discount(near, op.sum / (op.n or 1))), nil
+    elseif op.kind == 'other' and words.noise(near) then
+        op.near, op.detail = nil, whole and '' or op.detail
+    elseif whole and op.kind ~= 'bank' or words.bonus(near, op.sum)
+        or op.kind == 'other' and #words.amounts(near) == 0 and words.mine(near) and words.tells(near, op.sum) then
+        local kind, title = words.guess(near, op.sum)
+        if kind and kind ~= op.kind then op.kind, op.title, op.detail = kind, title or words.kind(kind).name, near end
+    end
+end
+
 -- Записи из 1.11: «Не узнал, за что» теперь «Другое», а строка без суммы, которая не про деньги, причиной не считается.
 function book.fix(op)
     local kind, title, detail, near = op.kind, op.title, op.detail, op.near
@@ -628,6 +702,7 @@ function book.fix(op)
     if not op.named and op.kind ~= 'other' and op.detail ~= '' and op.detail == op.near and #words.amounts(op.detail) == 0 and not words.tells(op.detail, op.sum) then
         op.kind, op.title, op.detail, op.near = 'other', 'Другое', '', nil
     end
+    if not op.named and not op.acc and op.near then again(op) end
     if op.kind == 'bank' and op.title == 'Банк' and op.near and not op.acc then op.title = (words.bank(op.near, op.sum)) end
     return op.kind ~= kind or op.title ~= title or op.detail ~= detail or op.near ~= near
 end

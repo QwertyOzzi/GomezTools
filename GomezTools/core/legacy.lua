@@ -13,6 +13,8 @@ local OLD = {
     { name = 'cOBS Studio' },
     { name = 'GovScheduler' },
     { file = 'arizonahud' },
+    { name = 'AutoTT' },
+    { file = 'arizona-dialog-reborn' },
 }
 
 function legacy.unload()

@@ -7737,6 +7737,7 @@ HudApi = {
     -- действие учёта онлайна: { action = "set", key = "idleMin", value = 5 }
     online = function(data) if arzOnline then arzOnline:handleAction(data) end end,
     js = function(code) if hudInjected then evalanon(code) end end,
+    view = function() return hudViewMode end, -- вид по F7: 0 обычный, 1 приглушённый, 2 скрытый
     -- строка под деньгами поменялась. label: код с подписью
     daily = function(label)
         if not hudInjected then return end

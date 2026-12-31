@@ -6,6 +6,7 @@ local draw = G.load('hud/cosmo_draw', { file = 'cosmo.bin', round = { nebula = '
     order = { 'nebula', 'galaxy', 'dash', 'light', 'mask', 'rocks', 'ship', 'fire', 'text' } })
 local lens = G.load('hud/lens')
 local springs = G.load('hud/springs')
+local dials = G.load('hud/dials', draw, { ink = { 0, 0, 0 }, word = { 0.87, 0.91, 1 } }) -- отсюда только плашка стиля езды
 local floor, max, min, abs, exp, pow = math.floor, math.max, math.min, math.abs, math.exp, math.pow
 local sin, cos, atan2, sqrt, random, PI = math.sin, math.cos, math.atan2, math.sqrt, math.random, math.pi
 
@@ -338,6 +339,7 @@ local function digits(car, unit)
         color = badFuel and BAD or BLUE
         bar(1130, 530, 352, part(fuel / tank), unit, color[1], color[2])
     end
+    dials.mode(car.mode, unit)
     if car.doors then icon('door', 820, 272, 0.35, 0.91, 0.67, 1) else icon('door', 820, 272, 0.75, 0.80, 0.92, 0.34) end
     if car.lights then icon('lamp', 900, 272, 0.56, 0.86, 1, 1) else icon('lamp', 900, 272, 0.75, 0.80, 0.92, 0.34) end
     if car.engine then icon('engine', 980, 272, 1, 0.70, 0.36, 1) else icon('engine', 980, 272, 0.75, 0.80, 0.92, 0.34) end

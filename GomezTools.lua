@@ -12,17 +12,18 @@
 
 script_name('GomezTools')
 script_author('Zagomez')
-script_version('1.19')
+script_version('1.19.1')
 script_description('HUD, журнал денег, плашки ников, анти-АФК, OBS, гос. волна, «Тебя зовут» и жалобы на форум в одном скрипте')
 
 -- Папка проекта и порядок загрузки. Общие части идут первыми, блоки после них.
 local FOLDER = 'GomezTools'
 local CORE   = { 'roots', 'win', 'util', 'seal', 'store', 'theme', 'events', 'net', 'web', 'zip', 'native', 'plates', 'chat', 'lines', 'account', 'playtime',
-                 'hotkeys', 'ui', 'logo', 'blur', 'overlay', 'toast', 'snow', 'menu', 'command', 'hello', 'advert', 'updater', 'guard', 'report', 'general', 'legacy' }
-local BLOCKS = { 'hud', 'money', 'nicks', 'afk', 'obs', 'gov', 'call', 'forum' }
+                 'hotkeys', 'ui', 'logo', 'blur', 'overlay', 'toast', 'snow', 'menu', 'command', 'hello', 'advert', 'updater', 'guard', 'report', 'letters', 'general', 'legacy', 'window' }
+local BLOCKS = { 'hud', 'dialogs', 'money', 'nicks', 'afk', 'tune', 'obs', 'gov', 'call', 'forum' }
+if doesFileExist(getWorkingDirectory() .. '\\' .. FOLDER .. '\\test\\init.lua') then BLOCKS[#BLOCKS + 1] = 'test' end -- проверка для автора, в проект не входит
 
 local G = {
-    version = '1.19',
+    version = '1.19.1',
     root    = getWorkingDirectory() .. '\\' .. FOLDER,
     blocks  = {},   -- загруженные блоки по порядку
     byId    = {},   -- они же по имени
@@ -120,6 +121,8 @@ local function loadAll()
         if not ok then
             broken = ('core\\%s: %s'):format(name, result)
             print(broken)
+            pcall(createDirectory, G.root .. '\\data')
+            writeAll(G.root .. '\\data\\broken.txt', ('GomezTools %s, %s'):format(G.version, broken)) -- расскажет core\letters.lua, когда заработает
             break
         end
         G[name] = result

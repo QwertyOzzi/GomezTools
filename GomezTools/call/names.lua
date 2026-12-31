@@ -43,6 +43,23 @@ local function spell(list)
     return table.concat(text)
 end
 
+-- Слова текста по порядку: { from, to, text }. Кавычки, значки и знаки препинания в них не входят.
+local function pieces(text)
+    local list, open = {}, nil
+    for at, letter in text:gmatch('()(' .. LETTER .. ')') do
+        if not letter:find('^[%w\208-\210]') then
+            open = nil
+        elseif open then
+            open.to = at + #letter - 1
+        else
+            open = { from = at, to = at + #letter - 1 }
+            list[#list + 1] = open
+        end
+    end
+    for _, one in ipairs(list) do one.text = text:sub(one.from, one.to) end
+    return list
+end
+
 ---------------------------------------------------------------- обычные слова
 
 -- words.bin: строка-заголовок и поле битов, по восемь на слово. Собирает mkwords.py, счёт должен совпадать.
@@ -299,7 +316,10 @@ end
 -- options: nick, id, words (через запятую), level 0..2, skip (через запятую: на что не отзываться)
 function names.build(options)
     local set = { forms = {}, byKey = {}, phrases = {}, skip = {}, level = options.level or 1, id = options.id, seen = {}, count = 0 }
-    for piece in U.lower(options.skip or ''):gmatch('[^,;\n]+') do set.skip[U.trim(piece)] = true end
+    for item in U.lower(options.skip or ''):gmatch('[^,;\n]+') do
+        local list = pieces(item) -- «/gomp» и «gomp» это одно и то же
+        if #list > 0 then set.skip[#set.skip + 1] = list end
+    end
 
     for item in (options.words or ''):gmatch('[^,;\n]+') do
         item = U.trim(item)
@@ -343,7 +363,8 @@ end
 local function tokens(text)
     local low, result = U.lower(text), {}
     for from, chunk in low:gmatch('()(%S+)') do
-        for at, piece in chunk:gmatch('()([%w\208-\210\128-\191]+)') do
+        for _, one in ipairs(pieces(chunk)) do
+            local at, piece = one.from, one.text
             local ru, en = piece:find('[\208-\210]') ~= nil, piece:find('%a') ~= nil
             if ru or en then
                 local token = { from = from + at - 1, to = from + at + #piece - 2, text = piece, variants = {}, latin = en and not ru }
@@ -437,6 +458,28 @@ local function findId(set, text)
     end
 end
 
+-- Какие слова текста стоят в списке «Не отзываться на». Ответ: функция, которая скажет это про кусок текста.
+local function skipped(set, text)
+    local list = #set.skip > 0 and pieces(U.lower(text)) or {}
+    for _, phrase in ipairs(set.skip) do
+        for i = 1, #list - #phrase + 1 do
+            local same = true
+            for k, one in ipairs(phrase) do same = same and list[i + k - 1].text == one.text end
+            if same then for k = 1, #phrase do list[i + k - 1].skip = true end end
+        end
+    end
+    return function(from, to)
+        local found = false
+        for _, one in ipairs(list) do
+            if one.from <= to and one.to >= from then
+                if not one.skip then return false end
+                found = true
+            end
+        end
+        return found
+    end
+end
+
 -- Есть ли в тексте твоё имя. Ответ nil или { from, to, word, as, cost, exact }: где стоит, что написано, на что
 -- похоже и написано ли без ошибок.
 function names.find(set, text)
@@ -474,9 +517,10 @@ function names.find(set, text)
     hits[#hits + 1] = findId(set, text)
 
     local best
+    local skip = skipped(set, text)
     for i = #hits, 1, -1 do
         local hit = hits[i]
-        if set.skip[U.lower(text:sub(hit.from, hit.to))] then table.remove(hits, i)
+        if skip(hit.from, hit.to) then table.remove(hits, i)
         elseif not best or hit.cost <= best.cost then best = hit end
     end
     if not best then return end

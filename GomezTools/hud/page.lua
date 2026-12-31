@@ -7,6 +7,7 @@ local raw = require 'mimgui'
 local Vec2 = raw.ImVec2
 local frames = G.load('hud/frames')
 local drawCars = G.load('hud/cars_page', hud)
+local monitor = G.load('hud/strip_page', hud)
 
 local STYLES  = { { 1, 'Классический' }, { 2, 'Кибер' }, { 3, 'Зимний' } }
 local NUMBERS = { { 1, '$125.6кк' }, { 2, '$125.603.946' } }
@@ -85,7 +86,7 @@ end
 local FIELDS = { 'enabled', 'theme', 'frameStyle', 'frameAnim', 'glow', 'damage.enabled', 'payday.enabled', 'time.enabled',
     'radar.enabled', 'radar.frameStyle', 'radar.scale', 'radar.offsetX', 'radar.offsetY' }
 local LOOK  = { theme = 'amethyst', frameStyle = 'tactical', frameAnim = true, glow = 60, numbers = 1, smooth = true, size = 100, speedo = 100,
-    speedoKind = 'usual', speedoFx = true, cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carNotice = true }
+    speedoKind = 'usual', speedoFx = true, cosmoFx = 100, cosmoDense = 35, winterPower = 'mid', sakuraPower = 'mid', myCar = true, carNotice = true, effects = true }
 local PLACE = { ['radar.frameStyle'] = 'follow', ['radar.scale'] = 100, ['radar.offsetX'] = 0, ['radar.offsetY'] = 0 }
 
 local SETTERS = { -- то, что хранится не вместе с рамками окон
@@ -97,6 +98,7 @@ local SETTERS = { -- то, что хранится не вместе с рамк
     smooth        = function(_, value) hud.setLook('smooth', value) end,
     size          = function(_, value) hud.setLook('size', value) end,
     carNotice     = function(_, value) hud.setLook('carNotice', value) end,
+    effects       = function(_, value) hud.setLook('effects', value) end,
     speedo        = function(_, value) hud.setLook('speedo', value) end,
     speedoKind    = function(_, value) hud.cosmo.pick(value) end,
     speedoFx      = function(_, value) hud.cosmo.setAround(value) end,
@@ -331,6 +333,8 @@ local function drawLook()
     pick('Формат чисел', nil, NUMBERS, state.numbers, SETTERS.numbers)
     slide('Снег', 'Только в пресете «Зимний»', state.snow, 0, 10, 1, '%d', SETTERS.snow)
     switch('Полоска выносливости', nil, not state.staminaHidden, SETTERS.staminaHidden)
+    switch('Время эликсиров', 'Слева от оружия. Выпил, и тулс один раз сам смотрит /stats, окно не появится', state.effects, SETTERS.effects)
+    if state.effects and ui.action('Пример эликсиров', 'Полоски появятся на несколько секунд, пить ничего не нужно', 'Показать') then hud.showEffects() end
     switch('Компактный спидометр', nil, state.speedoCompact, SETTERS.speedoCompact)
     local flash = { on = hud.cfg.flash }
     if ui.bool('Вспышка при изменении', 'Значок показателя коротко загорается, когда меняется', flash, 'on') then hud.setFlash(flash.on) end
@@ -448,6 +452,7 @@ end
 
 return {
     { id = 'look',    title = 'Оформление', about = 'Вид, рамки, шрифт и размер HUD', draw = drawLook,  footer = footer(LOOK) },
+    { id = 'strip',   title = 'Мониторинг', about = 'ФПС, видеокарта, процессор, память и пинг над HUD', draw = monitor.draw, footer = monitor.footer },
     { id = 'cars',    title = 'Машины', about = 'Скорость, тюнинг и база машин',     draw = drawCars },
     { id = 'radar',   title = 'Радар', about = 'Рамка вокруг карты и её место',      draw = drawRadar, footer = footer(PLACE) },
     { id = 'browser', title = 'Браузер', about = 'Как дела у страницы HUD внутри игры',    draw = drawBrowser },

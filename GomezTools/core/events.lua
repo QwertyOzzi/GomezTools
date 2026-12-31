@@ -34,6 +34,7 @@ local function note(id, place, reason)
     U.log(('[%s] %s: %s'):format(id or 'core', place, reason))
     table.insert(E.errors, 1, { at = os.time(), id = id, place = place, text = reason })
     E.errors[21] = nil
+    if G.letters then G.letters.heard() end
     return reason
 end
 
@@ -180,7 +181,7 @@ E.tick(G.store.tick)
 
 ---------------------------------------------------------------- запуск и остановка
 
-E.config = G.store.section('blocks', { hud = true, money = true, nicks = true, afk = true, obs = true, gov = true, call = true, forum = true })
+E.config = G.store.section('blocks', { hud = true, dialogs = true, money = true, nicks = true, afk = true, tune = true, obs = true, gov = true, call = true, forum = true })
 
 function E.start(block)
     if block.running then return end
@@ -258,6 +259,7 @@ function E.shutdown(quit)
     for i = #G.blocks, 1, -1 do E.stop(G.blocks[i], quit) end
     call('plates', 'stop')
     call('playtime', 'stop')
+    call('letters', 'stop')
     call('guard', 'stop')
     if not quit then -- вернуть чат Аризоны как было
         call('native', 'release', 'plates')

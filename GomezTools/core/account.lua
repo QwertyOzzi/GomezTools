@@ -70,16 +70,25 @@ local function ask(now)
     })
 end
 
+-- Чем оборвалось: 'kick' или 'lost'. При кике клиент только пишет «Сервер закрыл соединение», а состояние игры
+-- оставляет прежним, «в игре», пока ты не начнёшь подключаться заново. Поэтому об обрыве узнаём по самому пакету.
+local cut
+G.events.samp(nil, 'onConnectionClosed', function() cut = 'kick' end)
+G.events.samp(nil, 'onConnectionLost', function() cut = 'lost' end)
+G.events.samp(nil, 'onConnectionRequestAccepted', function() if not account.online then cut = nil end end)
+
 local nextCheck = 0
 G.events.tick(function(now)
     if now < nextCheck then return end
     nextCheck = now + 0.2
 
-    if sampGetGamestate() ~= 3 then
+    local playing = sampGetGamestate() == 3
+    if cut or not playing then
         if account.online then
             account.online, account.spawned = false, false
-            tell('leave')
+            tell('leave', cut) -- без причины: связь закончил не сервер, например ты сам переподключился
         end
+        if not playing then cut = nil end
         return
     end
 

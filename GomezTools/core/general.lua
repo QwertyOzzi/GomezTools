@@ -106,6 +106,11 @@ local function drawState()
         G.win.open(G.win.ansiToUtf8(G.root))
     end
     ui.section('Сообщить о проблеме')
+    local letters = G.letters
+    if letters.ready then
+        ui.bool('Сообщать автору о поломках', 'Ошибка тулса или вылет игры уйдут автору сами, до пяти раз в день. И один раз, что тулс у тебя запустился. Ника, чата, денег и паролей там нет', letters.cfg, 'on')
+        if letters.written() and ui.action('Что ушло автору', letters.at and 'Последнее письмо сегодня в ' .. os.date('%H:%M', letters.at) or 'Последнее письмо целиком', 'Посмотреть') then letters.open() end
+    end
     local report = G.report
     if not report.text then
         if ui.action('Отчёт для автора', 'Версия, что включено, ошибки и замеры. Ника, чата, денег и токенов в нём нет. Меню закроется на 4 секунды: померю игру без него', 'Собрать') then

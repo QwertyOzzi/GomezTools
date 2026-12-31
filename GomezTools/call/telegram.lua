@@ -126,10 +126,9 @@ end
 function telegram.html(text) return (text:gsub('[&<>]', { ['&'] = '&amp;', ['<'] = '&lt;', ['>'] = '&gt;' })) end
 
 -- Большой запрос. done(ответ) или done(nil, почему, gone). gone: Телеграм мог его и выполнить, только не ответил.
-local function post(method, params, done)
+local function push(method, kind, text, done, seconds)
     if not G.web.post then return done(nil, 'нечем отправить', false) end
-    params.chat_id = secret.chat
-    G.web.post('call', ('https://api.telegram.org/bot%s/%s'):format(secret.token, method), 'application/json; charset=utf-8', U.json.encode(params), function(body, gone)
+    G.web.post('call', ('https://api.telegram.org/bot%s/%s'):format(secret.token, method), kind, text, function(body, gone)
         local data = body and U.json.decode(body)
         if type(data) ~= 'table' then return done(nil, 'Телеграм не ответил. Проверь интернет', gone) end
         if data.ok ~= true then
@@ -138,7 +137,24 @@ local function post(method, params, done)
             return done(nil, 'Телеграм: ' .. why, false)
         end
         done(data.result)
-    end)
+    end, seconds)
+end
+
+local function post(method, params, done)
+    params.chat_id = secret.chat
+    push(method, 'application/json; charset=utf-8', U.json.encode(params), done)
+end
+
+-- То же с картинкой: поля по одному и файл photo последним.
+local function upload(method, fields, bytes, done)
+    fields.chat_id = secret.chat
+    local edge = ('GomezTools%d%d'):format(os.time(), math.random(100000, 999999))
+    local parts = {}
+    for name, value in pairs(fields) do parts[#parts + 1] = ('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n'):format(edge, name, tostring(value)) end
+    parts[#parts + 1] = ('--%s\r\nContent-Disposition: form-data; name="photo"; filename="day.png"\r\nContent-Type: image/png\r\n\r\n'):format(edge)
+    parts[#parts + 1] = bytes
+    parts[#parts + 1] = ('\r\n--%s--\r\n'):format(edge)
+    push(method, 'multipart/form-data; boundary=' .. edge, table.concat(parts), done, 60)
 end
 
 -- Сообщение с заголовком, цитатой и таблицей. Телеграм такого не принял или нечем отправить: уйдёт plain, как раньше.
@@ -150,16 +166,28 @@ function telegram.rich(html, plain, done)
     end)
 end
 
--- Карточка: страница, которую Телеграм рисует прямо в сообщении. data: её числа, их можно потом поменять. quiet: без
--- звука. done(номер сообщения) или done(nil, почему, gone)
-function telegram.card(html, data, caption, quiet, done)
-    if not telegram.ready() then return end
-    post('sendWidget', { html = html, chat_data = data, caption = caption, disable_notification = quiet or nil }, function(result, reason, gone)
+local function number(done)
+    return function(result, reason, gone)
         local id = type(result) == 'table' and tonumber(result.message_id)
         done(id or nil, reason or 'Телеграм ответил непонятно', gone)
-    end)
+    end
 end
-function telegram.change(id, data, done) post('editMessageWidgetData', { message_id = id, chat_data = data }, done) end
+
+-- Картинка, bytes: файл PNG. quiet: без звука. done(номер сообщения) или done(nil, почему, gone)
+function telegram.photo(bytes, caption, quiet, done)
+    if not telegram.ready() then return end
+    upload('sendPhoto', { caption = caption, disable_notification = quiet and 'true' or 'false' }, bytes, number(done))
+end
+-- Другая картинка в том же сообщении. Прежнюю подпись Телеграм стирает, поэтому её говорим заново.
+function telegram.repaint(id, bytes, caption, done)
+    if not telegram.ready() then return end
+    upload('editMessageMedia', { message_id = id, media = U.json.encode { type = 'photo', media = 'attach://photo', caption = caption } }, bytes, done)
+end
+-- Сообщение с разметкой, у которого потом нужен номер. Не приняли: вместо него ничего не шлём.
+function telegram.page(html, quiet, done)
+    if not telegram.ready() then return end
+    post('sendRichMessage', { rich_message = { html = html, skip_entity_detection = true }, disable_notification = quiet or nil }, number(done))
+end
 function telegram.remove(id) if telegram.ready() then post('deleteMessage', { message_id = id }, function() end) end end
 
 -- text: с разметкой <b> и <i>. done(true) или done(false, почему)

@@ -1,4 +1,4 @@
-# 1.19
+# 1.19.1
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -13,6 +13,7 @@ GomezTools/call/words.bin
 GomezTools/core/account.lua
 GomezTools/core/advert.lua
 GomezTools/core/blur.lua
+GomezTools/core/carmenu.lua
 GomezTools/core/chat.lua
 GomezTools/core/command.lua
 GomezTools/core/events.lua
@@ -23,6 +24,7 @@ GomezTools/core/hello.lua
 GomezTools/core/hotkeys.lua
 GomezTools/core/icons.lua
 GomezTools/core/legacy.lua
+GomezTools/core/letters.lua
 GomezTools/core/lines.lua
 GomezTools/core/logo.lua
 GomezTools/core/menu.lua
@@ -30,6 +32,7 @@ GomezTools/core/native.lua
 GomezTools/core/nav.lua
 GomezTools/core/net.lua
 GomezTools/core/overlay.lua
+GomezTools/core/picture.lua
 GomezTools/core/plates.lua
 GomezTools/core/playtime.lua
 GomezTools/core/post.lua
@@ -46,7 +49,14 @@ GomezTools/core/updater.lua
 GomezTools/core/util.lua
 GomezTools/core/web.lua
 GomezTools/core/win.lua
+GomezTools/core/window.js
+GomezTools/core/window.lua
 GomezTools/core/zip.lua
+GomezTools/dialogs/init.lua
+GomezTools/dialogs/looks.lua
+GomezTools/dialogs/page.lua
+GomezTools/dialogs/season.bin
+GomezTools/dialogs/season.lua
 GomezTools/files.txt
 GomezTools/forum/browser.lua
 GomezTools/forum/browser/background.js
@@ -79,6 +89,7 @@ GomezTools/hud/cars_page.lua
 GomezTools/hud/carshot.lua
 GomezTools/hud/cef/alive.js
 GomezTools/hud/cef/cosmo.js
+GomezTools/hud/cef/effects.js
 GomezTools/hud/cef/hud.js
 GomezTools/hud/cef/online.js
 GomezTools/hud/cef/place.js
@@ -94,25 +105,30 @@ GomezTools/hud/cosmo_shaders.txt
 GomezTools/hud/d3d.lua
 GomezTools/hud/dials.bin
 GomezTools/hud/dials.lua
+GomezTools/hud/elixir.lua
 GomezTools/hud/frames.lua
 GomezTools/hud/handling.lua
 GomezTools/hud/init.lua
 GomezTools/hud/lens.lua
+GomezTools/hud/mode.lua
 GomezTools/hud/online.lua
 GomezTools/hud/page.lua
 GomezTools/hud/sakura.bin
 GomezTools/hud/sakura_scene.lua
 GomezTools/hud/sakura_shaders.txt
+GomezTools/hud/sensors.lua
 GomezTools/hud/springs.lua
+GomezTools/hud/strip.lua
+GomezTools/hud/strip_page.lua
 GomezTools/hud/weapons.lua
 GomezTools/hud/winter.bin
 GomezTools/hud/winter_scene.lua
 GomezTools/hud/winter_shaders.txt
 GomezTools/money/book.lua
 GomezTools/money/card.lua
-GomezTools/money/card.txt
 GomezTools/money/init.lua
 GomezTools/money/page.lua
+GomezTools/money/photo.lua
 GomezTools/money/stats.lua
 GomezTools/money/words.lua
 GomezTools/nicks/init.lua
@@ -128,3 +144,5 @@ GomezTools/obs/proof.lua
 GomezTools/obs/thumbs.lua
 GomezTools/obs/thumbs.ps1
 GomezTools/seal.txt
+GomezTools/tune/init.lua
+GomezTools/tune/page.lua

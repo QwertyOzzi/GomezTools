@@ -3,6 +3,7 @@
 -- Строка приходит уже без цветов и значков, а вместо значка денег в ней стоит $ или VC$, см. core\lines.lua.
 local G = ...
 local U = G.util
+local abs, max = math.abs, math.max
 
 local words = {}
 
@@ -10,12 +11,14 @@ local words = {}
 words.KINDS = {
     { 'shop',     'Лавка',          0x00E5FF },
     { 'trade',    'Обмен',          0xB18CFF },
+    { 'pawn',     'Ломбард',        0xA6D854 },
     { 'transfer', 'Переводы',       0x5AA9FF },
     { 'rent',     'Аренда',         0x7DFF9A },
     { 'payday',   'PayDay',         0xF2C46B },
     { 'faction',  'Фракция',        0x5BBE7A },
     { 'family',   'Семья',          0x4FC3B5 },
     { 'work',     'Работа',         0x9AD1D4 },
+    { 'prize',    'Награды',        0xFF9FF3 },
     { 'biz',      'Бизнес и дом',   0xD7A5FF },
     { 'sale',     'Продажи',        0x8FD694 },
     { 'buy',      'Покупки',        0xFF8A5C },
@@ -62,14 +65,20 @@ end
 ------------------------------------------------------------------- точные строки
 
 -- Шаблоны на строке маленькими буквами. <who>, <what> и другие имена достаём из самой строки, с её буквами.
+-- part: подробности сервер написал соседней строкой, см. words.part.
 local RULES = {}
-local function rule(kind, sign, pattern, fill)
+local function compile(pattern)
     local names = {}
     pattern = pattern:gsub('<(%w+)(%$?)>', function(name, last) -- <who$>: до конца строки
         names[#names + 1] = name
         return last == '' and '()(.-)()' or '()(.+)()$'
     end)
-    RULES[#RULES + 1] = { kind = kind, sign = sign, pattern = pattern, names = names, fill = fill }
+    return pattern, names
+end
+local function rule(kind, sign, pattern, fill, part)
+    local names
+    pattern, names = compile(pattern)
+    RULES[#RULES + 1] = { kind = kind, sign = sign, pattern = pattern, names = names, fill = fill, part = part }
 end
 
 local function fee(low) -- (комиссия 5 процент(а))
@@ -109,6 +118,20 @@ for _, start in ipairs { 'вы продали ', 'вы успешно прода
     rule('sale', 1, start .. '<what> за vc%$', function(f) return 'Продал ' .. f.what, '' end)
 end
 rule('tax', -1, 'вы оплатили все налоги на сумму', function() return 'Оплатил налоги', 'все разом' end)
+-- ломбард: что именно сдал, написано строкой выше
+rule('pawn', 1, 'ломбард выплатил вам', function() return 'Сдал в ломбард', '' end, 'pawn')
+-- награды
+rule('prize', 1, "вы успешно забрали %- '.-' в количестве v?c?%$", function() return 'Награда BattlePass', '' end)
+rule('prize', 1, 'вы открыли пачку с деньгами', function() return 'Пачка с деньгами', '' end)
+rule('prize', 1, 'вам начислено v?c?%$', function() return 'Начислено', '' end, 'box')
+rule('payday', 1, 'вы получили %+?v?c?%$[%d%., ]+ за дивид%S+ договор', function() return 'Дивидендный договор', '' end)
+rule('trade', 1, "вы успешно приобрели '.-' за <az> az coins в количестве", function(f) return 'Обменял AZ на деньги', f.az .. ' AZ' end)
+-- медицина и пункт выдачи
+rule('work', 1, 'вы вылечили <who> за', function(f) return 'Вылечил ' .. f.who, '' end)
+rule('buy', -1, 'вас вылечил медик <who> за', function(f) return 'Лечение', 'медик ' .. f.who end)
+for _, start in ipairs { 'вот ваши вещи%. с вас', 'стоимость услуги составила' } do
+    rule('buy', -1, start, function() return 'Пункт выдачи', 'забрал вещи' end)
+end
 
 local ACCOUNT = { ['вам поступил перевод'] = true, ['вы перевели'] = true } -- это всегда мимо наличных
 
@@ -119,7 +142,21 @@ local function bare(text)
 end
 words.bare = bare
 
-local function tidy(text) return U.trim((text:gsub('%s+', ' '):gsub('^["«]+', ''):gsub('["»]+$', ''))) end
+-- Без кавычек по краям. Ёлочки двухбайтные, в [ ] их нельзя: у «Металл» отрезало бы половину последней буквы.
+local function tidy(text)
+    text = text:gsub('%s+', ' '):gsub('^"+', ''):gsub('"+$', '')
+    return U.trim((text:gsub('^«', ''):gsub('»$', '')))
+end
+
+-- Достать из строки то, что стояло на месте <who> и <what>. found: ответ find вместе с местами.
+local function pick(line, names, found)
+    local fields = {}
+    for i, name in ipairs(names) do
+        fields[name] = tidy(line:sub(found[3 * i], found[3 * i + 2] - 1))
+        if fields[name] == '' or #fields[name] > 160 then return end
+    end
+    return fields
+end
 
 -- Точно известная строка: { kind, sign, title, detail, amount, acc, tax } или nil.
 function words.read(text, loose)
@@ -129,12 +166,8 @@ function words.read(text, loose)
         for _, item in ipairs(RULES) do
             local found = { low:find('^' .. item.pattern) }
             if found[1] then
-                local fields, good = {}, true
-                for i, name in ipairs(item.names) do
-                    fields[name] = tidy(line:sub(found[3 * i], found[3 * i + 2] - 1))
-                    if fields[name] == '' or #fields[name] > 160 then good = false end
-                end
-                if good then
+                local fields = pick(line, item.names, found)
+                if fields then
                     local sums = words.amounts(line, loose)
                     local after = found[2] - 1
                     local sum
@@ -143,7 +176,7 @@ function words.read(text, loose)
                     local title, detail = item.fill(fields, low)
                     local acc = false
                     for start in pairs(ACCOUNT) do if low:find(start, 1, true) == 1 then acc = true end end
-                    return { kind = item.kind, sign = item.sign, title = title, detail = detail, who = fields.who, sums = sums,
+                    return { kind = item.kind, sign = item.sign, title = title, detail = detail, who = fields.who, sums = sums, part = item.part,
                         amount = sum and sum.value, vc = sum and sum.vc, acc = acc, tax = item.kind == 'tax' }
                 end
             end
@@ -152,44 +185,154 @@ function words.read(text, loose)
     end
 end
 
+-- Соседняя строка с подробностями: «Вы сдали предмет 'Подарок' (количество: 3) в залог ломбарду на срок: 2 дня», а сумма
+-- уже в следующей. id: к какому правилу она относится, many: одна на несколько выплат.
+function words.part(text)
+    local line = bare(text)
+    local low = U.lower(line)
+    if low:find('ломбард', 1, true) then
+        local what, count = line:match("'(.+)' %(количество: ([%d%.]+)%)")
+        if not what then return end
+        what = ('%s (%s шт.)'):format(tidy(what), count)
+        if low:find('^вы сдали предмет ') then
+            local term = low:match('на срок: (.+)$')
+            return { id = 'pawn', title = 'Сдал ' .. what, detail = term and 'залог на ' .. U.trim(term) or 'в залог' }
+        elseif low:find('^вы безвозвратно продали ') then
+            return { id = 'pawn', title = 'Продал ' .. what, detail = 'без выкупа' }
+        end
+    elseif low:find('^вы использовали ') then
+        local what = line:match("'(.-)'!")
+        return what and { id = 'box', title = 'Деньги из ларца', detail = tidy(what), many = true } or nil
+    end
+end
+
+------------------------------------------------------------------------ приметы
+
+-- Строки, по которым ясно, за что деньги, хотя самой суммы в них нет: «Вы изготовили: Механизм x1.» Ищем в любом месте.
+-- before: за сколько секунд до денег она бывает, many: одна на несколько операций, own: только если это твой ник.
+local CUES = {}
+local function cue(kind, sign, pattern, fill, more)
+    local item, names = U.copy(more or {}), nil
+    item.pattern, names = compile(pattern)
+    item.kind, item.sign, item.names, item.fill = kind, sign, names, fill
+    CUES[#CUES + 1] = item
+end
+cue('car', -1, 'чтобы получить скидку %d+ процент%S* на топливо', function() return 'Заправка', '' end, { before = 10 })
+cue('car', -1, 'вы переместили авто к себе', function() return 'Доставка авто', 'переместил к себе' end)
+cue('buy', -1, 'вы изготовили: <what$>', function(f) return 'Изготовил ' .. f.what:gsub('%.$', ''), 'в мастерской' end)
+cue('buy', -1, 'держи свой укроп', function() return 'Купил укроп', '' end)
+cue('buy', -1, '^ты купил <what$>', function(f) return 'Купил ' .. f.what:gsub('%.$', ''), '' end)
+cue('buy', -1, 'вы забрали предмет .- из хранилища', function() return 'Пункт выдачи', 'забрал вещи' end, { many = true })
+cue('buy', -1, 'аннулировал мед%.карту', function() return 'Мед. карта', '' end)
+cue('tax', -1, 'заявлени%S+ на страхование', function() return 'Страховка', '' end)
+cue('game', -1, 'ты ничего не выиграл', function() return 'Сыграл', 'без выигрыша' end)
+cue('other', -1, '<who>%[%d+%] дал деньги бомжу', function() return 'Дал бомжу', '' end, { own = true })
+cue('work', 1, 'вы начали лечение <who> от', function(f) return 'Вылечил ' .. f.who, '' end)
+cue('work', 1, "вы выдали <who> 'мед%. карта", function(f) return 'Выдал мед. карту', f.who end)
+cue('prize', 1, 'вы открыли .-и получили %d+ наград', function() return 'Открыл подарок', '' end, { many = true })
+
+-- { kind, sign, title, detail, before, many, who } или nil.
+function words.cue(text)
+    text = text:gsub('%(а%)', '')
+    local line = bare(text)
+    local low = U.lower(line)
+    for _, item in ipairs(CUES) do
+        local found = { low:find(item.pattern) }
+        local fields = found[1] and pick(line, item.names, found)
+        if fields then
+            local title, detail = item.fill(fields)
+            return { kind = item.kind, sign = item.sign, title = title, detail = detail, before = item.before, many = item.many, who = item.own and fields.who or nil }
+        end
+    end
+end
+
+-- Твоё платное объявление в VIP-чате: сервер дописывает в конец номер, а сколько снял, не говорит.
+function words.advert(text)
+    local from = U.lower(text):find('%s*тел: ?%S+%s*$')
+    if not from then return end
+    return { kind = 'ad', sign = -1, title = 'Реклама в VIP-чате', detail = U.cut(U.trim(text:sub(1, from - 1)), 80) }
+end
+
+-- «Для вашей семьи в этом бизнесе установлена скидка 90% (это $891.000 от суммы покупки)»: заплатил остальные 10%.
+-- Возвращает процент, если сошлось.
+function words.discount(text, sum)
+    local percent = tonumber(text:match('скидка (%d+) ?%% %(это'))
+    if not percent or percent < 1 or percent > 99 then return end
+    local ratio = percent / (100 - percent)
+    for _, one in ipairs(words.amounts(text)) do
+        if abs(abs(sum) * ratio - one.value) <= max(1, ratio) then return percent end
+    end
+end
+
 ------------------------------------------------------------------- по словам
 
--- Строка без точного шаблона: вид по словам. Первое подходящее. Третьим стоит короткое имя операции.
+-- В какую сторону идут деньги этого вида, если он ходит только в одну: покупка не приносит, награда не забирает.
+local WAY = { buy = -1, tax = -1, ad = -1, sale = 1, work = 1, payday = 1, prize = 1 }
+
+-- Строка без точного шаблона: вид по словам. Первое подходящее. Третьим стоит короткое имя операции, четвёртым сторона,
+-- если для прихода и ухода слово значит разное.
 local HINTS = {
+    { 'other', { 'пожертвов' }, 'Пожертвование', -1 },
+    { 'faction', { 'счет организации', 'счёт организации' }, 'Счёт организации' },
+    { 'buy',  { 'депозитный лимит' }, 'Улучшение банка' },
     { 'bank', { 'на свой сч', 'на банковский сч', 'с банковского сч', 'со своего сч', 'вы сняли', 'вы положили', 'депозит', 'личный сч', 'личного сч', 'пополнили сч' } },
+    { 'pawn', { 'ломбард' }, 'Ломбард' },
+    { 'car',  { 'эвакуа', 'штрафстоян' }, 'Эвакуатор' },
     { 'tax',  { 'штраф' }, 'Штраф' },
-    { 'tax',  { 'налог', 'квартплат', 'коммунал', 'электроэнерг', 'страховк', 'лиценз' } },
+    { 'tax',  { 'страхов' }, 'Страховка' },
+    { 'tax',  { 'все долги' }, 'Долги' },
+    { 'tax',  { 'налог', 'квартплат', 'коммунал', 'электроэнерг', 'лиценз' } },
+    { 'work', { 'доставк' }, 'Доставка' }, -- раньше казино: «доставка» и «ставка»
+    { 'buy',  { 'доставк' }, 'Доставка' },
+    { 'work', { 'такси' }, 'Такси' },
+    { 'buy',  { 'такси' }, 'Такси' },
+    { 'work', { 'инкассатор' }, 'Инкассация' },
     { 'car',  { 'заправ', 'бензин', 'топлив' }, 'Заправка' },
     { 'car',  { 'ремонт', 'почин' }, 'Ремонт' },
-    { 'car',  { 'эвакуа', 'штрафстоян' }, 'Эвакуатор' },
     { 'car',  { 'транспорт', 'автомобил', 'автосалон', 'тюнинг', 'номерн' } },
+    { 'biz',  { 'аукцион' }, 'Аукцион' },
     { 'game', { 'лотере' }, 'Лотерея' },
     { 'game', { 'казино', 'ставк', 'выигр', 'проигр', 'рулет', 'фишк' } },
     { 'rent', { 'аренд' } },
     { 'trade', { 'обмен', 'сделк', 'трейд' }, 'Обмен' },
     { 'ad',   { 'объявлен', 'реклам' }, 'Объявление' },
     { 'family', { 'семь', 'семей' } },
+    { 'faction', { 'взятк' }, 'Взятка' },
+    { 'faction', { 'арест', 'поимк' }, 'Арест', 1 },
+    { 'faction', { 'улик' }, 'Улики', 1 },
     { 'faction', { 'преми' }, 'Премия' },
+    { 'work', { 'лечени', 'вылечил', 'прививк', 'мед. карт', 'мед.карт', 'сдали кровь', 'проведение процедуры' }, 'Медицина' },
+    { 'buy',  { 'лечени', 'вылечил', 'реабилитац', 'мед. карт', 'мед.карт' }, 'Лечение' },
+    { 'payday', { 'дивиде' }, 'Дивиденды' },
     { 'faction', { 'зарплат', 'заработн', 'организаци', 'казн', 'фракц' } },
-    { 'biz',  { 'бизнес', 'прибыл', 'касс', 'аукцион', 'видеокарт', 'майнинг', 'ферм', 'btc', 'bitcoin', 'криптовалют' } },
-    { 'work', { 'задани', 'квест', 'груз', 'доставк', 'контракт', 'рейс', 'за работу', 'клад' } },
+    { 'biz',  { 'бизнес', 'прибыл', 'касс', 'видеокарт', 'майнинг', 'ферм', 'btc', 'bitcoin', 'криптовалют' } },
+    { 'work', { 'задани', 'квест', 'груз', 'контракт', 'рейс', 'за работу', 'клад', 'расследован', 'вы заработали', 'медикамент', 'бочк' } },
     { 'transfer', { 'передал', 'перев' } },
     { 'shop', { 'лавк', 'прилав' }, 'Лавка' },
     { 'buy',  { 'купил', 'приобрел', 'оплатил', 'заплатил', 'магазин', 'аптеч', 'покупк' } },
+    { 'prize', { 'убил ' }, 'За убийство' },
+    { 'prize', { 'приз', 'наград' }, 'Награда' },
 }
-function words.guess(text)
+-- sum: сколько пришло или ушло. С ней виды, которые в эту сторону не ходят, пропускаем.
+function words.guess(text, sum)
     local low = U.lower(text)
     for _, hint in ipairs(HINTS) do
-        for _, word in ipairs(hint[2]) do
-            if low:find(word, 1, true) then return hint[1], hint[3] end
+        local way = hint[4] or WAY[hint[1]]
+        if not sum or not way or (way > 0) == (sum > 0) then
+            for _, word in ipairs(hint[2]) do
+                if low:find(word, 1, true) then return hint[1], hint[3] end
+            end
         end
     end
 end
 
--- Советы, ошибки и объявления деньги не объясняют.
+-- Советы, ошибки и объявления деньги не объясняют. Чужие объявления узнаём по номеру в конце.
 local NOISE = { 'подсказк', 'ошибк', 'объявлен', 'реклам', 'новост', 'совет' }
+local PROMO = { 'тел: ', 'гос.новости', 'получите возможность', 'вы будете получать' }
 function words.noise(text)
-    local tag = U.lower(text):match('^%s*%[([^%]]*)%]')
+    local low = U.lower(text)
+    for _, word in ipairs(PROMO) do if low:find(word, 1, true) then return true end end
+    local tag = low:match('^%s*%[([^%]]*)%]')
     for _, word in ipairs(tag and NOISE or {}) do if tag:find(word, 1, true) then return true end end
     return false
 end
@@ -207,13 +350,14 @@ function words.mine(text) return anyOf(text, YOU) end
 -- Отказ денег не объясняет: «Прогресс квеста не засчитан», «У вас недостаточно средств».
 local DENIED = { ' не ', ' нет ', ' нельзя ', ' недостаточно ', ' невозможно ', ' отказ', ' отмен', ' запрещ' }
 
--- В какую сторону идут деньги этого вида, если он ходит только в одну: покупка не приносит, награда не забирает.
-local WAY = { buy = -1, tax = -1, ad = -1, sale = 1, work = 1, payday = 1 }
+-- «Вы получили», «вы забрали»: за такое денег не берут. Если только это не покупка: «Вы купили ларец и получили приз».
+local GAIN = { ' получили ', ' забрали ', ' выполнили ' }
+function words.against(text, sum) return sum < 0 and anyOf(text, GAIN) and WAY[words.guess(text) or ''] ~= -1 end
 
 -- Может ли строка без суммы объяснить перемену: вид узнали, это не отказ, и сторона та же.
 function words.tells(text, sum)
     local kind = words.guess(text)
-    if anyOf(text, DENIED) then return false end
+    if anyOf(text, DENIED) or words.against(text, sum) then return false end
     return not (kind and WAY[kind]) or (WAY[kind] > 0) == (sum > 0)
 end
 

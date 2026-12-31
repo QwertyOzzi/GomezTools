@@ -114,6 +114,15 @@ local SETS = {
 for _, set in pairs(SETS) do setmetatable(set.font, { __index = function(font) return rawget(font, 'normal') end }) end
 function ui.use(name) ui.S, ui.font = SETS[name].S, SETS[name].font end
 
+-- Свой шрифт для того, что висит поверх игры. ask отдаёт вид букв (normal, semi, mono) и размер в пикселях, спрашиваем его
+-- перед каждым кадром: поменялся ответ, и шрифты соберутся заново, как только отпустят ползунок. px: каким он собран.
+local stale = false
+function ui.ownFont(id, ask)
+    local face, px = ask()
+    table.insert(SETS.over.fonts, { id = id, face = face, px = px, dense = 1.1, ask = ask })
+    stale = true
+end
+
 -- Примерка: пока тащат ползунок размера, рядом рисуется кусочек меню в новом размере. Шрифты такого размера ещё не
 -- собраны, поэтому уменьшаем крупные (large), их всего два и в них только буквы из примерки, см. menu.sample.
 local LARGE = { { id = 'normal', face = 'normal', px = 15, dense = 1.1 }, { id = 'small', face = 'normal', px = 13, dense = 1.15 } }
@@ -187,6 +196,12 @@ local function rescale()
         local scale = wantedScale(name == 'menu' and config.menu or config.scale, MOST[name])
         if scale ~= set.S then set.S, changed = scale, true end
     end
+    for _, item in ipairs(SETS.over.fonts) do
+        local face, px = item.face, item.px
+        if item.ask then face, px = item.ask() end
+        if face ~= item.face or px ~= item.px then item.face, item.px, changed = face, px, true end
+    end
+    if stale then stale, changed = false, true end
     return changed
 end
 
@@ -231,7 +246,7 @@ local function buildFonts()
             config.RasterizerMultiply = item.dense or 1
             local font = path and fonts:AddFontFromFileTTF(path, size, config, ranges[0].Data)
             if font == nil then font, size = fonts:AddFontDefault(), 13 end
-            set.font[item.id] = { ptr = font, size = size } -- font.FontSize до сборки атласа ещё 0
+            set.font[item.id] = { ptr = font, size = size, px = item.px * set.S } -- font.FontSize до сборки атласа ещё 0
         end
     end
     large = {}

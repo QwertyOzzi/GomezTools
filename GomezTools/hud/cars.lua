@@ -188,14 +188,15 @@ function cars.tick(now)
     if not known and speed * 1.02 > top then top = ceil(speed * 1.06 / 20) * 20 end
     local mine = cars.now or {}
     mine.top, mine.known, mine.hp, mine.one, mine.model, mine.speed = top, known, one and one.hp or 0, one, model, speed
+    mine.mode = hud.mode.of(car)
     cars.now = mine
 end
 
--- Конец шкалы для страницы: по нему обычный спидометр красит цифры и заполняет полоску. nil: нового нет.
+-- Конец шкалы и стиль езды для страницы: по шкале обычный спидометр красит цифры и заполняет полоску. nil: нового нет.
 local said
 function cars.code(always)
     local now = cars.now
-    local text = now and ('[%d,%s,%d]'):format(now.top, tostring(now.known), now.hp) or said
+    local text = now and ("[%d,%s,%d,'%s',%s]"):format(now.top, tostring(now.known), now.hp, now.mode.style or '', tostring(now.mode.drift or false)) or said
     if not text or text == said and not always then return end
     said = text
     return ('window.__gtCarNow=%s;if(window.__gtCar)window.__gtCar.apply(null,window.__gtCarNow);\n'):format(text)

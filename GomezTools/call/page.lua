@@ -189,7 +189,7 @@ function page.draw()
         ui.note('Анти-АФК сейчас выключен: свёрнутая игра спит, ни мигания, ни Телеграма не будет. Кто звал, покажу сразу, как вернёшься.', 'warn')
     end
     if cfg.telegram then ui.bool('И когда игра открыта', 'Если отошёл от компьютера, а игру не свернул', cfg, 'always') end
-    ui.bool('Писать, если кикнуло', 'Или пропала связь с сервером', cfg, 'lost')
+    ui.bool('Писать, если кикнуло', cfg.telegram and cfg.always and 'Или пропала связь с сервером' or 'Или пропала связь с сервером, пока игра свёрнута', cfg, 'lost')
     if cfg.telegram then drawTelegram() end
 
     ui.section('Последние')

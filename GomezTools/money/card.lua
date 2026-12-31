@@ -1,16 +1,20 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
 -- День в Телеграм: итог, когда день кончился, и карточка «Сегодня», которая обновляется, пока ты в игре.
--- Карточка это страница card.txt, она одна на всех, а числа едут отдельно (chat_data, не больше килобайта). Поэтому
--- «Сегодня» меняется на месте: шлём только новые числа, нового сообщения нет.
+-- Карточка это картинка: рисует её photo.lua, а что на ней написано, решает card.view. «Сегодня» меняется на месте:
+-- в том же сообщении новая картинка, второго сообщения нет. Не нарисовалась или не взяли: тот же день таблицей.
 local G, M = ...
 local U, account = G.util, G.account
 local cfg, book, stats, words = M.cfg, M.book, M.stats, M.names
 local floor, max = math.floor, math.max
 
 local card = { said = nil }
+local photo = G.load('money/photo')
 
-local MOST = 1024    -- байт на числа, больше Телеграм не берёт
+-- До 1.18.3 карточка была виджетом, а их Телеграм с 13.11.2026 от ботов не берёт: на каждом дне осталась отметка «не взяли».
+if not cfg.drawn then cfg.cards, cfg.drawn = {}, true end
+
 local EVERY = 300    -- сек между обновлениями «Сегодня»
+local IDLE = 900     -- сек: то же, если денег не прибавилось и не убыло
 local LATER = 300    -- сек до новой попытки, если не ушло
 local SOON = 120     -- сек игры за день: на минуту зашёл, карточка не нужна
 local STUCK = 180    -- сек: ответа уже не будет
@@ -25,61 +29,48 @@ local function who(one) return server(one) and one.nick .. ', ' .. one.server or
 
 -------------------------------------------------------------------------- числа
 
--- Строка для карточки. live: день ещё идёт. here: ты сейчас в игре.
-function card.data(one, day, live, here)
+local WEEK = { 'Вс', 'Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб' }
+
+local function signed(value) return (value > 0 and '+' or '') .. M.short(value) end
+
+-- Что нарисовать. live: день ещё идёт. here: ты сейчас в игре.
+function card.view(one, day, live, here)
     local r, week = stats.period(one, 'day', day), stats.period(one, 'week', day)
-    local top = 0
-    for _, bins in ipairs { r.bins, week.bins } do for _, b in ipairs(bins) do top = max(top, b.income, b.spent) end end
-    local q = top >= 1e7 and 1000 or 1 -- миллионы шлём в тысячах, так короче
-    local function short(value) return floor(value / q + 0.5) end
+    local view = { who = who(one), net = sum(one, floor(r.net + 0.5)), here = live and here, notes = {}, hours = r.bins, week = {}, weekNet = signed(week.net),
+        when = not live and stats.dayShort(day) or (here and 'в игре, ' or 'был в ') .. os.date('%H:%M'),
+        tiles = { { 'Пришло', M.short(r.income), mark = 'come' }, { 'Ушло', M.short(r.spent), mark = 'gone' } }, kinds = { most = 1 }, foot = {},
+        sign = ('%.0f %.0f %s'):format(r.income, r.spent, tostring(here)) }
+    if r.hourly then view.tiles[3] = { 'В час', M.short(r.hourly) } end
 
-    local data = { t = who(one), n = floor(r.net + 0.5), x = one.vc and 1 or nil, q = q, h = {}, w = {}, k = {}, p = {}, e = {},
-        c = { floor(r.income + 0.5), floor(r.spent + 0.5), r.hourly and floor(r.hourly + 0.5) or nil },
-        d = live and os.date('%H:%M') or stats.dayShort(day), v = live and 1 or nil, u = live and (here and os.time() or 0) or nil,
-        y = os.date('*t', stats.timeOf(stats.shift(day, -6))).wday - 1 }
-    for _, b in ipairs(r.bins) do
-        if b.income > 0 or b.spent > 0 then data.h[#data.h + 1] = { b.hour, short(b.income), short(b.spent) } end
-    end
-    for i, b in ipairs(week.bins) do data.w[i] = { short(b.income), short(b.spent) } end
+    local best = r.best and r.best.income - r.best.spent or 0
+    if best > 0 then view.best = ('лучший %s, %s'):format(r.best.label, signed(best)) end
+    for i, b in ipairs(week.bins) do view.week[i] = { income = b.income, spent = b.spent, name = WEEK[os.date('*t', stats.timeOf(b.key)).wday] } end
 
-    if r.played >= 60 then data.p[1] = (live and 'сегодня играл ' or 'играл ') .. M.hoursText(r.played) end
-    if r.earned ~= r.net then data.p[#data.p + 1] = ('заработал %s, без своих денег из банка'):format((r.earned > 0 and '+' or '') .. M.short(r.earned)) end
-    if r.aside ~= 0 then data.p[#data.p + 1] = ('на счёт в банке %s'):format((r.aside > 0 and '+' or '') .. M.short(r.aside)) end
+    if r.played >= 60 then view.notes[1] = (live and 'сегодня играл ' or 'играл ') .. M.hoursText(r.played) end
+    if r.aside ~= 0 then view.notes[1] = (view.notes[1] and view.notes[1] .. ', ' or '') .. ('на счёт в банке %s'):format(signed(r.aside)) end
+    if r.earned ~= r.net then view.notes[#view.notes + 1] = ('заработал %s, без своих денег из банка'):format(signed(r.earned)) end
 
     local rest = 0
-    for i, from in ipairs(r.from) do
-        if i <= 3 or #r.from == 4 then data.k[i] = { words.kind(from[1]).name, floor(from[2] + 0.5) } else rest = rest + from[2] end
+    local function kind(name, value)
+        view.kinds[#view.kinds + 1] = { name, value, M.short(value) }
+        view.kinds.most = max(view.kinds.most, value)
     end
-    if rest > 0 then data.k[4] = { 'Остальное', floor(rest + 0.5) } end
+    for i, from in ipairs(r.from) do
+        if i <= 3 or #r.from == 4 then kind(words.kind(from[1]).name, from[2]) else rest = rest + from[2] end
+    end
+    if rest > 0 then kind('Остальное', rest) end
 
     local all, inside = book.wealth(one)
     if live and cfg.goal > 0 and not one.vc then
-        data.e = { 'Цель на день ' .. M.short(cfg.goal * 1e6), ('сделал %d%%'):format(max(0, floor(r.earned / (cfg.goal * 1e4)))) }
+        view.foot = { 'Цель на день ' .. M.short(cfg.goal * 1e6), ('сделал %d%%'):format(max(0, floor(r.earned / (cfg.goal * 1e4)))) }
     elseif all > 0 then
-        data.e = inside > 0 and { 'На руках ' .. M.short(all - inside), 'В банке ' .. M.short(inside) } or { 'Сейчас есть ' .. M.short(all) }
+        view.foot = inside > 0 and { 'На руках ' .. M.short(all - inside), 'В банке ' .. M.short(inside) } or { 'Сейчас есть ' .. M.short(all) }
     end
-
-    -- не влезло: сначала без подписей внизу, потом без видов заработка
-    local text = U.json.encode(data)
-    while #text > MOST do
-        if #data.e > 0 then data.e = {} elseif #data.k > 0 then table.remove(data.k) elseif #data.p > 0 then table.remove(data.p) else break end
-        text = U.json.encode(data)
-    end
-    return text
-end
-
-local page
-local function html()
-    if not page then
-        local text = U.fs.read(G.root .. '\\money\\card.txt')
-        local at = text and text:find('<!DOCTYPE', 1, true)
-        page = at and text:sub(at):gsub('\r', '')
-    end
-    return page
+    return view
 end
 
 -- Тот же день без карточки: таблицей и, если и её не взяли, обычным текстом.
-local function asTable(one, day)
+local function asTable(one, day, live)
     local bot, r = telegram(), stats.period(one, 'day', day)
     local rows = {}
     local function row(name, value) rows[#rows + 1] = ('<tr><td>%s</td><td align="right"><b>%s</b></td></tr>'):format(name, value) end
@@ -92,7 +83,7 @@ local function asTable(one, day)
     local from = {}
     for _, item in ipairs(r.from) do from[#from + 1] = ('<tr><td>%s</td><td align="right">%s</td></tr>'):format(bot.html(words.kind(item[1]).name), U.dots(item[2]) .. tail(one)) end
     local all, inside = book.wealth(one)
-    return ('<h4>Итог дня, %s</h4><p><b>%s</b><br>%s</p><table bordered striped>%s</table>%s%s'):format(stats.dayShort(day), sum(one, r.net), bot.html(who(one)), table.concat(rows),
+    return ('<h4>%s, %s</h4><p><b>%s</b><br>%s</p><table bordered striped>%s</table>%s%s'):format(live and 'Сегодня' or 'Итог дня', stats.dayShort(day), sum(one, r.net), bot.html(who(one)), table.concat(rows),
         #from > 0 and '<details><summary>Откуда деньги</summary><table striped>' .. table.concat(from) .. '</table></details>' or '',
         all > 0 and ('<footer>Сейчас есть %s%s</footer>'):format(M.short(all), inside > 0 and ', из них в банке ' .. M.short(inside) or '') or '')
 end
@@ -110,14 +101,18 @@ local function plain(one, day)
     return table.concat(text, '\n')
 end
 
+local function caption(one, day) return ('Итог дня, %s: %s'):format(stats.dayShort(day), sum(one, stats.period(one, 'day', day).net)) end
+
 -- Отправить день одного аккаунта. done(ушло, почему карточку не взяли)
 local function give(one, day, done)
     local bot = telegram()
     local function simple(why) bot.rich(asTable(one, day), plain(one, day), function(ok, reason) done(ok, not ok and reason or why) end) end
-    if cfg.look == 'text' or not html() then return simple() end
-    local r = stats.period(one, 'day', day)
-    bot.card(html(), card.data(one, day), ('Итог дня, %s: %s'):format(stats.dayShort(day), sum(one, r.net)), false, function(id, reason, gone)
-        if id then done(true) elseif gone then done(false, reason) else simple(reason) end
+    if cfg.look == 'text' then return simple() end
+    photo.shoot(card.view(one, day), function(bytes, why)
+        if not bytes then return simple(why) end
+        bot.photo(bytes, caption(one, day), false, function(id, reason, gone)
+            if id then done(true) elseif gone then done(false, reason) else simple(reason) end
+        end)
     end)
 end
 
@@ -185,6 +180,10 @@ local function mark(day, key, id)
     G.store.save()
 end
 
+local function final(one, day, id)
+    photo.shoot(card.view(one, day), function(bytes) if bytes then telegram().repaint(id, bytes, caption(one, day), function() end) end end)
+end
+
 -- Прошлый день: пришёл итог, и карточка не нужна. Итог выключен: пусть она сама им станет.
 local function old(today)
     for day, list in pairs(cfg.cards) do
@@ -194,7 +193,7 @@ local function old(today)
             for key, id in pairs(list) do
                 if type(id) == 'number' then
                     if told and cfg.report then telegram().remove(id)
-                    elseif book.books[key] then telegram().change(id, card.data(book.books[key], day), function() end) end
+                    elseif book.books[key] then final(book.books[key], day, id) end
                 end
                 ended[key] = 'no'
             end
@@ -205,12 +204,20 @@ local function old(today)
     end
 end
 
+local LIVE = 'Сегодня, обновляю сам'
+
 local function change(one, day, id, here)
-    changed[id] = os.clock()
-    telegram().change(id, card.data(one, day, true, here), function(ok, reason)
-        if ok then return end
-        local low = tostring(reason):lower()
-        if low:find('not found', 1, true) or low:find("can't be edited", 1, true) or low:find('message_id_invalid', 1, true) then mark(day, one.key, 'no') end
+    local view, last = card.view(one, day, true, here), changed[id]
+    changed[id] = { at = os.clock(), drawn = last and last.drawn or -IDLE, sign = last and last.sign }
+    if changed[id].sign == view.sign and os.clock() - changed[id].drawn < IDLE then return end -- на картинке поменялось бы только время
+    changed[id].drawn, changed[id].sign = os.clock(), view.sign
+    photo.shoot(view, function(bytes)
+        if not bytes then return end
+        telegram().repaint(id, bytes, LIVE, function(ok, reason)
+            if ok then return end
+            local low = tostring(reason):lower()
+            if low:find('not found', 1, true) or low:find("can't be edited", 1, true) or low:find('message_id_invalid', 1, true) then mark(day, one.key, 'no') end
+        end)
     end)
 end
 
@@ -221,23 +228,33 @@ local function live(now)
     local day = book.day()
     old(day)
     local one = M.current()
-    if not cfg.live or cfg.look == 'text' or not one or not account.online or not account.spawned or not html() then return end
+    if not cfg.live or cfg.look == 'text' or not one or not account.online or not account.spawned then return end
     if cfg.report and cfg.reported >= day then return end
     local id = cfg.cards[day] and cfg.cards[day][one.key]
     if id == 'no' then return end
     if id then
-        if now - (changed[id] or -EVERY) >= EVERY then change(one, day, id, true) end
+        if not changed[id] or now - changed[id].at >= EVERY then change(one, day, id, true) end
         return
     end
     if stats.period(one, 'day', day).played < SOON then return end
     asking = now
-    telegram().card(html(), card.data(one, day, true, true), 'Сегодня, обновляю сам', true, function(number, reason, gone)
+    local view = card.view(one, day, true, true)
+    local function sent(number, reason, gone)
         asking = nil
         if number then
-            changed[number] = os.clock()
+            changed[number] = { at = os.clock(), drawn = os.clock(), sign = view.sign }
             mark(day, one.key, number)
         elseif not gone and tostring(reason):find('^Телеграм:') then mark(day, one.key, 'no')
         else nextLive = os.clock() + LATER end
+    end
+    -- таблица вместо картинки сама станет картинкой, как только та получится: Телеграм разрешает такую замену
+    local function simple() telegram().page(asTable(one, day, true), true, sent) end
+    photo.shoot(view, function(bytes)
+        if not bytes then return simple() end
+        telegram().photo(bytes, LIVE, true, function(number, reason, gone)
+            if number or gone or not tostring(reason):find('^Телеграм:') then return sent(number, reason, gone) end
+            simple()
+        end)
     end)
 end
 

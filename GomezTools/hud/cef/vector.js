@@ -32,14 +32,16 @@
             '.hud-mult-badge':  { q: 5, fill: ['#181d28', 0, '#0d1017', 1], line: '#ffca28', top: '#ffe48a', shade: '0 0 7px #ffca2859' },
             '.hud-weapon-box':  { q: 7, fill: ['#151a26f2', 0, '#080a0ffa', 1], line: '#23bed7', top: '#8aeefb', shade: '0 5px 10px #000b' },
             '.hud-daily-money': { q: 4, fill: ['#131924e6', 0, '#0a0d14e6', 1], line: '#23adc5', top: '#6cdeee', shade: '0 2px 5px #0009' },
-            '.bar-wrapper':     { q: 2.6, line: '#657283', top: '#8f9bab', shade: '0 2px 3px #0008' }
+            '.bar-wrapper':     { q: 2.6, line: '#657283', top: '#8f9bab', shade: '0 2px 3px #0008' },
+            '.gt-fx-icon':      { q: 3.4, line: '#657283', top: '#8f9bab', shade: '0 2px 3px #0008' }
         },
         3: {
             '.hud-stats-text':  { q: 5, fill: ICE, line: '#aed8e8', top: '#f0fdff', shade: '0 2px 5px #07122188' },
             '.hud-mult-badge':  { q: 5, fill: ICE, line: '#aed8e8', top: '#f0fdff', shade: '0 2px 5px #07122188' },
             '.hud-weapon-box':  { q: 7, fill: ICE, line: '#aed8e8', top: '#f0fdff', shade: '0 3px 6px #07122199' },
             '.hud-daily-money': { q: 4, fill: ICE, line: '#aed8e8', top: '#f0fdff', shade: '0 2px 4px #07122188' },
-            '.bar-wrapper':     { q: 2.6, line: '#9fc5d8', top: '#c2e0ed', shade: '0 2px 3px #07122180' }
+            '.bar-wrapper':     { q: 2.6, line: '#9fc5d8', top: '#c2e0ed', shade: '0 2px 3px #07122180' },
+            '.gt-fx-icon':      { q: 3.4, line: '#9fc5d8', top: '#c2e0ed', shade: '0 2px 3px #07122180' }
         }
     };
     const NS = 'http://www.w3.org/2000/svg';

@@ -17,7 +17,7 @@ local hello = { pending = true, told = {} } -- told: что уже сказан�
 local SETTLE, LIMIT = 3, 15 -- сек после спавна: раньше не показываем, чтобы не утонуть в приветствии сервера, и дольше никого не ждём
 local WIDE = 80             -- знаков в строке с состояниями, дальше следующая
 local ORDER = { 'hud', 'obs', 'afk', 'gov', 'nicks', 'guard' } -- в таком порядке стоят в блоке, новые после них
-local TITLES = { hud = 'HUD', nicks = 'Плашки ников', afk = 'Анти-АФК', obs = 'OBS', gov = 'Гос. волна', call = 'Тебя зовут' }
+local TITLES = { hud = 'HUD', nicks = 'Плашки ников', afk = 'Анти-АФК', obs = 'OBS', gov = 'Гос. волна', call = 'Тебя зовут', dialogs = 'Диалоги', tune = 'Автонастройка' }
 local FAILED = { nicks = 'не работают' } -- у остальных «не работает»
 local DOTS = { on = 0x5FD68A, off = 0x8FA3AD, bad = 0xFF7D75, slow = 0xE9BF62, look = 0xE9BF62 }
 local TONES = { bad = 'red', slow = 'yellow', look = 'yellow' }

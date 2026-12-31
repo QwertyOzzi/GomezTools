@@ -11,13 +11,16 @@ local cfg = G.store.section('hud', { moved = false, theme = 'ice', flash = true,
     smooth = true, size = 100, speedo = 100, -- гладкие рамки, размер HUD и спидометра в процентах
     speedoKind = 'usual', cosmo = { fx = 100, dense = 35, trial = false, proven = '' }, -- какой спидометр: usual, cosmo, winter или sakura, см. cosmo.lua
     winter = { power = 'mid', car = true, trial = false, proven = '', shooting = '', tested = '', skip = {} }, -- car, shooting, tested и skip: съёмка машины
-    sakura = { power = 'mid', trial = false, proven = '' }, speedoFx = true, carNotice = true }) -- carNotice: своя плашка о прочности и бензине, иначе старое окно
+    sakura = { power = 'mid', trial = false, proven = '' }, speedoFx = true, carNotice = true, effects = true }) -- effects: сколько ещё действует эликсир; carNotice: своя плашка о прочности и бензине, иначе старое окно
 local hud = { cfg = cfg, title = 'HUD', about = 'Свой HUD, рамки окон, радар и спидометры' }
 hud.handling = G.load('hud/handling') -- хендлинг игры: сток каждой модели
 hud.carbase = G.load('hud/carbase', hud) -- общая база машин с GitHub
 hud.cars = G.load('hud/cars', hud)     -- книжка машин: предел скорости, HP и имя каждой
+hud.mode = G.load('hud/mode', hud)     -- какой стиль езды включён
 local cosmo = G.load('hud/cosmo', hud) -- спидометры «Космос», «Зима» и «Сакура»
 hud.cosmo = cosmo
+hud.strip = G.load('hud/strip', hud) -- полоска показателей над HUD: ФПС, видеокарта, память, пинг
+hud.elixir = G.load('hud/elixir', hud) -- сколько ещё действует эликсир, из окна /stats
 hud.weapons = G.load('hud/weapons', hud) -- картинки оружия: как они сейчас называются в файлах игры
 
 local OLD   = getWorkingDirectory()   -- moonloader: здесь лежал отдельный Arizona HUD
@@ -259,8 +262,8 @@ local function dailyCode() return ('window.__gtDaily=%s;\n'):format(jsText(daily
 -- Гладкие рамки и размеры для страницы, их понимает cef\hud.js. Числа могли поправить в файле руками.
 local function lookCode(size, speedo)
     local function percent(value) return math.floor(U.clamp(tonumber(value) or 100, 50, 200)) end
-    return ('window.__gtLook={on:%s,size:%d,speedo:%d,oldNotice:%s};if(window.setHudLook)window.setHudLook(window.__gtLook);\n')
-        :format(tostring(cfg.smooth ~= false), percent(size or cfg.size), percent(speedo or cfg.speedo), tostring(cfg.carNotice == false))
+    return ('window.__gtLook={on:%s,size:%d,speedo:%d,oldNotice:%s,push:%d,fx:%s};if(window.setHudLook)window.setHudLook(window.__gtLook);\n')
+        :format(tostring(cfg.smooth ~= false), percent(size or cfg.size), percent(speedo or cfg.speedo), tostring(cfg.carNotice == false), hud.strip.push, tostring(cfg.effects ~= false))
 end
 
 -- Просьба странице прислать данные учёта, если из его кода их не прочитать. Ответ ловит catchFromPage.
@@ -297,9 +300,9 @@ local function build()
         G.chat.say((reason == 'startup' or reason == 'reconnect') and 'Запущен' or 'Перезапущен', 'HUD', 'ok')
     end
 
-    -- Это страница получает перед hud.js: рисование гладких рамок (cef\vector.js) и размеры. HUD сразу
-    -- появляется в нужном виде. Нет файла или он упал, HUD работает со старыми рамками.
-    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. hud.weapons.code() .. theirsCode() end
+    -- Это страница получает перед hud.js: рисование гладких рамок (cef\vector.js), время эликсиров (cef\effects.js) и размеры.
+    -- HUD сразу появляется в нужном виде. Нет файла или он упал, HUD работает со старыми рамками и без времени.
+    function env.pageBefore() return (U.fs.read(FILES .. '\\cef\\vector.js') or '') .. '\n' .. (U.fs.read(FILES .. '\\cef\\effects.js') or '') .. '\n' .. hud.elixir.code() .. lookCode() .. dailyCode() .. (hud.cars.code(true) or '') .. hud.weapons.code() .. theirsCode() end
     function env.hudDaily() return daily and daily[1] end
     function env.hudCash() return G.byId.money and G.byId.money.cash() end
 
@@ -486,7 +489,7 @@ function hud.state()
     local state = run and run.commands.hudmenu and run.env.HudApiState() or nil
     if state then -- это храним мы, а не двигатель
         state.smooth, state.size, state.speedo = cfg.smooth, cfg.size, cfg.speedo
-        state.carNotice = cfg.carNotice ~= false
+        state.carNotice, state.effects = cfg.carNotice ~= false, cfg.effects ~= false
         state.speedoKind, state.speedoFx, state.cosmoFx, state.cosmoDense = cfg.speedoKind, cfg.speedoFx ~= false, cfg.cosmo.fx, cfg.cosmo.dense
         state.winterPower, state.sakuraPower, state.myCar = cfg.winter.power, cfg.sakura.power, cfg.winter.car
     end
@@ -499,10 +502,14 @@ function hud.setLook(field, value)
     G.store.save()
     hud.call(function(env) env.HudApi.js(lookCode()) end, true)
 end
+function hud.sendLook() hud.call(function(env) env.HudApi.js(lookCode()) end, true) end
 function hud.showLook(size, speedo)
     hud.shownSpeedo = speedo -- «Космос», «Зиму» и «Сакуру» рисует не страница, им число нужно здесь
     hud.call(function(env) env.HudApi.js(lookCode(size, speedo)) end, true)
 end
+
+-- Показать время эликсиров на несколько секунд, чтобы не пить их ради проверки.
+function hud.showEffects() hud.call(function(env) env.HudApi.js('if(window.__gtEffects)window.__gtEffects.show();') end, true) end
 
 -- Показать плашку о машине на пару секунд, чтобы не разбивать машину ради проверки.
 function hud.showNotice()
@@ -533,6 +540,9 @@ function hud.status()
 end
 
 -- Для страницы «Браузер»: подробный ли журнал и как дела у связи со страницей.
+-- Вид HUD по F7: 0 обычный, 1 приглушённый, 2 скрытый.
+function hud.view() return run and run.commands.hudmenu and run.env.HudApi.view() or 0 end
+
 function hud.details() return run.env.HudApi.debug(), run.env.HudApi.status() end
 
 ------------------------------------------------------ то, что идёт, пока открыта вкладка
@@ -601,7 +611,7 @@ function hud.setFlash(on)
 end
 
 -- Слова после /gomez. Список постоянный, чтобы они были известны и пока двигатель загружается.
-local WORDS = { hudfx = function() hud.setFlash(not cfg.flash) end }
+local WORDS = { hudfx = function() hud.setFlash(not cfg.flash) end, fps = hud.strip.toggle, ['фпс'] = hud.strip.toggle }
 for _, name in ipairs { 'rehud', 'hud1', 'hud2', 'hud3', 'huds', 'huds1', 'huds2', 'hudstamina', 'hudeco', 'hudlite', 'shud',
     'resetmoney', 'hudwidgets', 'huddebug', 'huddump', 'huddev', 'ahdev',
     'hudsnow0', 'hudsnow1', 'hudsnow2', 'hudsnow3', 'hudsnow4', 'hudsnow5', 'hudsnow6', 'hudsnow7', 'hudsnow8', 'hudsnow9', 'hudsnow10' } do
@@ -654,6 +664,7 @@ function hud.tick(now)
             r.quiet = nil
         end
     end
+    hud.strip.tick(now)
     if not r.commands.hudmenu then return end
     if cfg.banner.hide and cfg.banner.view ~= 'hud' and sampIsChatInputActive() then hud.hold('chat') end
     keepLive(r, now)
@@ -665,6 +676,11 @@ function hud.tick(now)
         end
         local scale = ok and r.env.HudApi.ready() and hud.cars.code()
         if scale then r.env.HudApi.js(scale) end
+    end
+    hud.elixir.tick()
+    if hud.elixir.fresh and r.env.HudApi.ready() then
+        hud.elixir.fresh = false
+        r.env.HudApi.js(hud.elixir.code())
     end
     if hud.weapons.fresh and r.env.HudApi.ready() then
         hud.weapons.fresh = nil
@@ -694,6 +710,8 @@ function hud.stop(quit)
     run = nil
     cosmo.stop()
     hud.cars.stop()
+    hud.strip.stop()
+    hud.elixir.stop()
     if not old then return end
     local env, queue = old.env, old.env.ArzHudCefQueue
     local state = old.commands.hudmenu and env.HudApiState()
@@ -723,7 +741,7 @@ end
 -- у этого блока две вкладки
 hud.tabs = {
     { id = 'hud', title = 'HUD', pages = G.load('hud/page', hud), words = WORDS,
-        usage = 'rehud, hud1, hud2, hud3, huds' },
+        usage = 'rehud, hud1, hud2, hud3, huds, fps' },
     { id = 'online', title = 'Онлайн', about = 'Сколько отыграл сегодня и за месяц, баннер на экране', draw = G.load('hud/online', hud), usage = 'stats, uid',
         words = { stats = hud.sayOnline }, anyWord = function(arg) hud.command('onl', arg) end },
 }

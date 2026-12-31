@@ -183,6 +183,7 @@ local function read(id)
     car.speed = getCarSpeed(id) * hud.cars.KMH
     local own = hud.cars.now or NOTHING -- что записано об этой машине, см. cars.lua
     car.top, car.known = own.top, own.known
+    car.mode = own.mode or NOTHING -- стиль езды, см. mode.lua
     car.hp, car.maxHp = known.hp or getCarHealth(id), math.max(known.maxHp or 1000, own.hp or 0)
 end
 
