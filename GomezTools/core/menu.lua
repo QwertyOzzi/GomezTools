@@ -19,10 +19,12 @@ menu.nav = nav
 
 -- target: вкладка 'obs' или страница 'obs/media'. Без него меню открывается там, где его закрыли.
 function menu.show(target)
+    if not target and not menu.open and G.fresh.wants() then target = 'news' end -- первый раз после обновления
     if target then
         local tab, page = target:match('^([^/]+)/?(.*)$')
         state.tab = tab
         if page ~= '' then menu.page[tab] = page end
+        if tab == 'news' then G.fresh.opened() end
         nav.query = ''
     end
     if not menu.open then
@@ -94,7 +96,7 @@ end)
 local list
 function menu.tabs()
     if list then return list end
-    list = {}
+    list = { { id = 'news', title = 'Что нового', about = G.fresh.about(), draw = G.fresh.draw } }
     for _, block in ipairs(G.blocks) do
         for _, tab in ipairs(block.tabs or { block }) do
             list[#list + 1] = { id = tab.id, title = tab.title, block = block, power = tab.id == block.id, about = tab.about, pages = tab.pages, draw = tab.draw,
@@ -178,6 +180,7 @@ local function drawBody(list, x, y, w)
     end
     local id = tab.block and tab.id or nil
     local page = current
+    G.fresh.visit(tab.id, page and page.id)
     local draw = page and page.draw or tab.draw
     local footer = page and page.footer
     if page then for i, one in ipairs(tab.pages) do if one == page then place = place + i / 100 end end end

@@ -344,11 +344,11 @@ end
 -- Живой образец в меню: пять секунд по кругу. Середина в x, y, высота места h.
 local LAP, REST = 5, 0.9
 local mini, lap -- образец «Аниме» живёт своей сценой
-local function preview(x, y, w, h)
+local function preview(x, y, w, h, big)
     local now, TOTAL = os.clock(), 3
     local long = TOTAL + anime.phases(TOTAL).tail + 0.3
     if not ui.lively() then now = TOTAL - 0.25 end
-    local k = h / 2 / 88 * 0.62
+    local k = h / 2 / 88 * 0.62 * (big or 1)
     local cy = y + h * 0.36
     if not mini then mini = anime.new() end
     if not lap or now - lap.from >= long or now < lap.from then lap = { from = now - now % long, total = TOTAL } end
@@ -382,6 +382,26 @@ function ring.preview(id, x, y, w, h)
         spot = function(a, radius, up) return x + math.cos(a) * radius * 62 * k, cy + math.sin(a) * radius * 23 * k - up * 46 * k end,
         ink = inkOf(id), own = cfg().ink == 'own', lively = ui.lively(),
     })
+end
+
+-- «Аниме» для страницы «Что нового», какой бы вид ни был выбран. Не вышло: там покрутится комета.
+local sick
+local BIG = 1.55 -- место там шире, чем у образца на странице
+function ring.show(x, y, w, h)
+    if not sick then
+        local ok, why = pcall(function()
+            if not anime then
+                anime = G.load('dialogs/ring_anime')
+                scene = anime.new()
+            end
+            puppet(x, y + h * 0.36, h / 2 / 88 * 0.62 * BIG)
+            preview(x, y, w, h, BIG)
+        end)
+        if ok then return end
+        sick = true
+        U.log('образец ауры «Аниме»: ' .. tostring(why))
+    end
+    ring.preview('comet', x, y, w, h)
 end
 
 restore()

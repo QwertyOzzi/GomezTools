@@ -4,14 +4,14 @@
 -- Если новая версия не запустится, прежнюю вернёт GomezTools.lua по записке data\update.txt, а если она совсем
 -- не поднимется, её запустит core\restart.lua: на время перезапуска он работает отдельным скриптом.
 local G = ...
-local U, win, zip = G.util, G.win, G.zip
+local U, win, zip, ui = G.util, G.win, G.zip, G.ui
 local ffi = require 'ffi'
 
-local cfg = G.store.section('update', { watch = true, github = true, restart = true, told = '', version = '', since = 0, asked = 0, beta = false })
+local cfg = G.store.section('update', { watch = true, github = true, restart = true, told = '', day = '', version = '', since = 0, asked = 0, latest = '', weight = 9000000, reopen = 0, beta = false })
 
 -- found: версия новее, чем стоит { version, news, when } и path архива либо github, если её надо скачать.
 -- same: в «Загрузках» та же версия. net: как дела с GitHub { state = 'asking' или 'loading', trouble, last, at }.
--- step: какой шаг установки идёт, 1..4. waiting: эта версия уже на месте и ждёт перезапуска. trouble: что не так.
+-- step: какой шаг установки идёт, 1..4, part: сколько его сделано, от 0 до 1. waiting: эта версия уже на месте и ждёт перезапуска. trouble: что не так.
 local updater = { cfg = cfg, found = nil, same = nil, trouble = nil, step = nil, versions = {}, net = {} }
 
 local HOME = win.ansiToUtf8(getWorkingDirectory()) -- папка moonloader
@@ -22,6 +22,7 @@ local NOTE = G.store.folder .. '\\update.txt'
 local LOADER = 'GomezTools.lua'
 local KEEP = 3
 local EVERY = 20 -- сек, как часто смотреть в «Загрузки»
+local PACE = 550 -- мс между шагами установки: иначе их не разглядеть
 
 -- Репозиторий проекта. Новая версия там, как только она появилась в ветке main: номер и список нового читаем из
 -- NEWS.md, а сам проект берём обычным архивом ветки.
@@ -36,6 +37,7 @@ local MOST = 134217728 -- больше столько распакованног
 local TYPES = { lua = true, js = true, md = true, txt = true, ps1 = true, c = true, bin = true }
 
 if cfg.version ~= G.version then
+    updater.was = cfg.version ~= '' and cfg.version or nil -- какая версия стояла до этой
     cfg.version, cfg.since = G.version, os.time()
     G.store.save()
 end
@@ -65,6 +67,19 @@ local function newsAfter(text, since)
         if item and version and newer(version, since) then list[#list + 1] = item end
     end
     return list
+end
+
+-- О чём версия одной строкой, для плашки в меню: в NEWS.md это «> ...» сразу под её заголовком.
+local function leadOf(text)
+    local first = true
+    for _, line in ipairs(U.lines(text or '')) do
+        if line:find('^#') then
+            if not first then return end
+            first = false
+        end
+        local lead = line:match('^>%s*(.-)%s*$')
+        if lead and lead ~= '' then return U.cut(lead, 80) end
+    end
 end
 
 ---------------------------------------------------------------------- архив
@@ -139,7 +154,8 @@ local function inspect(source)
     if not pack.version then return nil, 'не видно номера версии' end
     local good, trouble = sealed(pack)
     if not good then return nil, trouble end
-    pack.news = newsAfter(pack.newsItem and zip.read(source, pack.newsItem), G.version)
+    local text = pack.newsItem and zip.read(source, pack.newsItem)
+    pack.news, pack.lead = newsAfter(text, G.version), leadOf(text)
     return pack
 end
 
@@ -163,10 +179,11 @@ end
 local function rest() wait(0) end
 
 -- Распаковать и сверить все файлы архива. Ответ: список имён или nil и причина. По файлу за кадр, а большой ещё и по частям.
--- folder: куда их положить, без него только проверяем. В памяти всегда лежит один файл, не больше.
-local function unpackAll(pack, folder)
+-- folder: куда их положить, без него только проверяем. from: с какой доли шага начали, раньше шло скачивание. В памяти всегда лежит один файл, не больше.
+local function unpackAll(pack, folder, from)
     local names = {}
-    for _, item in ipairs(pack.files) do
+    for i, item in ipairs(pack.files) do
+        if folder then updater.part = from + (1 - from) * i / #pack.files end
         local data, size = zip.unpack(pack.source, item, rest)
         if not data then return nil, size end
         if item ~= pack.sealItem and G.seal.hash(data, size) ~= pack.seal.files[item.name] then
@@ -234,7 +251,7 @@ function updater.look()
                 local pack, why = open(path)
                 entry = { path = path, name = item.name, time = item.time, size = item.size, why = why }
                 if pack then
-                    entry.version, entry.news, entry.at = pack.version, pack.news, win.unixTime(item.time)
+                    entry.version, entry.news, entry.lead, entry.at = pack.version, pack.news, pack.lead, win.unixTime(item.time)
                     pack.source.close()
                 end
                 known[path] = entry
@@ -270,10 +287,12 @@ function updater.ask()
     local function finish()
         net.state, net.at = nil, os.time()
         if not best then
+            if not answered then cfg.asked = os.time() - ASK + 600 end -- интернет пропал: ещё раз через десять минут
             net.trouble = answered and 'На GitHub пока нет версий' or 'GitHub не ответил, проверь интернет'
             return
         end
-        net.last = best.version
+        net.last, cfg.latest = best.version, best.version
+        G.store.save()
         updater.remote = newer(best.version, G.version) and best or nil
         updater.look()
     end
@@ -284,7 +303,7 @@ function updater.ask()
             local version = body and body:gsub('^\239\187\191', ''):match('^#%s*(%d+%.[%d%.]*%d)%s*[\r\n]')
             answered = answered or body ~= nil
             if version and (not best or newer(version, best.version)) then
-                best = { version = version, news = newsAfter(body, G.version), github = true, whole = true, branch = branch }
+                best = { version = version, news = newsAfter(body, G.version), lead = leadOf(body), github = true, whole = true, branch = branch }
             end
             one(i + 1)
         end, 20)
@@ -293,12 +312,18 @@ function updater.ask()
 end
 
 -- Скачать архив ветки. Зовём из потока установки: ждёт, пока докачается. Ответ: где он лежит, удалить его надо самим.
+local LOAD = 0.6 -- такую долю первого шага занимает скачивание, дальше распаковка
 local function download(branch)
     local net, body, over = updater.net, nil, false
     net.state = 'loading'
-    G.web.get(nil, ZIP_URL:format(branch or 'main', os.time()), function(path) body, over = path and win.ansiToUtf8(path), true end, 180, true)
+    G.web.get(nil, ZIP_URL:format(branch or 'main', os.time()), function(path) body, over = path and win.ansiToUtf8(path), true end, 180, true, nil, function(got, total)
+        -- GitHub размер архива не говорит, поэтому меряем по прошлому разу
+        updater.part = LOAD * math.min(0.97, got / math.max(total, cfg.weight, 1))
+        if got > 1000000 then updater.heavy = got end
+    end)
     while not over do wait(50) end
     net.state = nil
+    if body and updater.heavy then cfg.weight = updater.heavy end
     return body
 end
 
@@ -356,7 +381,8 @@ local function backup(needed)
         return patient(win.makeFolders, target:match('^(.+)\\')) and patient(win.putFile, target, text)
     end
     local copied, trouble = {}, nil
-    for _, name in ipairs(names) do
+    for i, name in ipairs(names) do
+        updater.part = i / #names
         local source, target = inside(HOME, name), inside(folder, name)
         if win.kind(source) == 'file' then
             if not (patient(win.makeFolders, target:match('^(.+)\\')) and patient(win.copyFile, source, target)) then trouble = ('Не записалась копия %s: %s'):format(name, win.why()) break end
@@ -421,7 +447,8 @@ local function place(names, root, version, folder)
     local fresh, old = {}, projectFiles(HOME)
     for _, name in ipairs(names) do fresh[name] = true end
     if not patient(leave, 'placing', version, folder) then return nil, 'Папка data закрыта для записи' end
-    for _, name in ipairs(names) do
+    for i, name in ipairs(names) do
+        updater.part = i / #names
         if name ~= LOADER then
             if not patient(put, name, root) then return nil, ('Не записался %s: %s'):format(name, win.why()) end
             wait(0)
@@ -459,6 +486,8 @@ end
 -- видеопамяти ничего нашего нет. MoonLoader остаётся выгрузить пустой скрипт.
 local function restart()
     local quiet = 0
+    cfg.reopen = G.menu.open and win.processId() or 0 -- меню было открыто: новая версия его вернёт
+    G.store.save()
     G.menu.hide()
     G.web.close()
     for _ = 1, 100 do -- ждём не дольше пяти секунд, и чтобы GomezTools.lua уже давали читать
@@ -479,25 +508,25 @@ end
 -- needed: копия, которую нельзя удалить, пока ставим.
 local function run(version, collect, needed)
     if updater.step or updater.waiting then return end
-    updater.step, updater.failed, updater.target = 1, nil, version
+    updater.step, updater.part, updater.failed, updater.target = 1, 0, nil, version
     G.events.thread(nil, function()
         local ok, why = pcall(function()
             local names, root, actual = collect()
             if not names then error(root, 0) end
             if actual then version, updater.target = actual, actual end
             U.log(('обновление: ставлю %s вместо %s, файлов %d'):format(version, G.version, #names))
-            wait(300) -- шаги должно быть видно
-            updater.step = 2
+            wait(PACE)
+            updater.step, updater.part = 2, 0
             local folder, reason = backup(needed)
             if not folder then error(reason, 0) end
-            wait(300)
-            updater.step = 3
+            wait(PACE)
+            updater.step, updater.part = 3, 0
             local done, trouble = place(names, root, version, folder)
             if not done then
                 error(trouble .. (undo(version, folder) and '. Старая версия на месте' or '. Старую верну при следующем запуске игры'), 0)
             end
             U.log('обновление: файлы на месте')
-            wait(300)
+            wait(PACE)
         end)
         win.removeTree(FRESH)
         if not ok then
@@ -505,8 +534,8 @@ local function run(version, collect, needed)
             updater.step, updater.failed = nil, tostring(why)
             U.log('обновление: ' .. tostring(why))
         elseif cfg.restart then
-            updater.step = 4
-            wait(400)
+            updater.step, updater.part = 4, 0
+            wait(1100) -- бот успеет закрыть глаза
             restart()
         else
             updater.step, updater.waiting = nil, version
@@ -514,13 +543,22 @@ local function run(version, collect, needed)
     end)
 end
 
+-- Сколько сделано всего, от 0 до 1. Дольше всего идёт первый шаг.
+local ENDS = { 0.55, 0.75, 0.95, 1 }
+function updater.share()
+    local step = updater.step
+    if not step then return 0 end
+    local from = ENDS[step - 1] or 0
+    return step == 4 and 1 or from + (ENDS[step] - from) * U.clamp(updater.part or 0, 0, 1)
+end
+
 -- Кнопка «Перезапустить сейчас», когда новая версия уже на месте и ждёт.
 function updater.restart()
     if updater.step or not updater.waiting then return end
-    updater.step = 4
+    updater.step, updater.part = 4, 0
     G.events.thread(nil, function()
         watchOver()
-        wait(400)
+        wait(1100)
         restart()
     end)
 end
@@ -548,7 +586,7 @@ function updater.install(again)
             -- пока читали новости, на GitHub могла выйти версия ещё новее: она и нужна
             reason = ('На GitHub сейчас версия %s, она не новее твоей'):format(pack.version)
         else
-            ok, names, reason = pcall(unpackAll, pack, FRESH)
+            ok, names, reason = pcall(unpackAll, pack, FRESH, entry.github and LOAD or 0)
         end
         if pack then pack.source.close() end
         if entry.github then win.deleteFile(path) end
@@ -597,7 +635,7 @@ if note then
             G.store.save()
             started.text = started.text .. '. Прямо в игре перезапуститься не вышло, поэтому дальше новая версия будет включаться после перезахода'
         else
-            started.text = started.text .. '. Что нового: /gomez, «Настройки тулса», «О проекте».'
+            started.fresh = true
         end
         U.log('обновление: запустилась ' .. G.version)
     else
@@ -605,27 +643,55 @@ if note then
     end
 end
 
-local nextLook = 0
-local function tell(found) -- один раз про каждую версию
-    if not found or not found.whole or cfg.told == found.version or not G.account.spawned or G.hello.pending then return end
-    if not found.github and not cfg.watch then return end
-    cfg.told = found.version
-    G.store.save()
-    G.toast.show((found.github and 'GomezTools %s вышла на GitHub, можно обновить' or 'GomezTools %s уже в Загрузках, можно обновить'):format(found.version), nil, 7)
+-- Как открыть меню прямо сейчас: клавишу могли сменить или убрать.
+local function door() return G.hotkeys.get('menu').key ~= 0 and 'Нажми ' .. G.hotkeys.text('menu') or 'Напиши /' .. G.command.NAME end
+
+-- Обновлялись из открытого меню: вернуть его. Человек уже пишет в чат или открыл диалог: не мешаем.
+local comeback = note and cfg.reopen ~= 0 and cfg.reopen == win.processId() and os.clock() or nil
+if cfg.reopen ~= 0 then cfg.reopen = 0 G.store.save() end
+local function back()
+    if not comeback or not ui.ready or isPauseMenuActive() then return end
+    if os.clock() - comeback < 0.6 then return end
+    if os.clock() - comeback < 15 and not (sampIsChatInputActive() or sampIsDialogActive() or G.menu.open) then
+        G.menu.show(not G.fresh.wants() and 'general/update' or nil)
+    end
+    comeback = nil
 end
 
+local nextLook, said = 0, nil
+-- При входе в игру, но не чаще раза в день, пока не обновится.
+local function tell(found)
+    local day = os.date('%Y-%m-%d')
+    if not found or not found.whole or said == found.version or cfg.told == found.version and cfg.day == day or not G.account.spawned or G.hello.pending then return end
+    if not found.github and not cfg.watch then return end
+    cfg.told, cfg.day, said = found.version, day, found.version
+    G.store.save()
+    local text = found.branch == 'beta' and 'Вышла бета GomezTools %s' or found.github and 'Вышла новая версия GomezTools %s' or 'GomezTools %s уже в Загрузках'
+    G.toast.show(text:format(found.version) .. ('. %s, там кнопка «Обновить»'):format(door()), nil, 10)
+end
+
+-- В прошлый раз уже видели, что вышла новее: не ждём шесть часов, спрашиваем сразу, иначе плашка в меню пропадала бы после перезахода.
+local eager = cfg.latest ~= '' and newer(cfg.latest, G.version)
+
 G.events.tick(function(now)
+    back()
     if started then
         started.at = started.at or now
         if now - started.at > 5 then
             os.remove(NOTE)
+            if started.fresh then
+                started.text = started.text .. (G.fresh.wants() and ('. %s, покажу, что нового'):format(door()) or '. Что нового: /gomez новое')
+            end
             G.hello.later(started.text, nil, started.look)
             started = nil
         end
     end
     if updater.step or updater.waiting or now < nextLook or isPauseMenuActive() then return end
     nextLook = now + EVERY
-    if cfg.github and G.account.spawned and not G.hello.pending and math.abs(os.time() - cfg.asked) > ASK then updater.ask() end
+    if cfg.github and G.account.spawned and not G.hello.pending and (eager or math.abs(os.time() - cfg.asked) > ASK) then
+        eager = false
+        updater.ask()
+    end
     if cfg.watch then updater.look() end
     tell(updater.found)
 end)
@@ -635,15 +701,14 @@ function updater.opened()
     if cfg.github and math.abs(os.time() - (updater.net.at or 0)) > ASK_OPEN and math.abs(os.time() - cfg.asked) > 60 then updater.ask() end
 end
 
--- Что нового в той версии, что стоит: для страницы «О проекте».
-function updater.current()
+-- Что нового по версиям, свежая первой: { version, list }. Для страницы «Что нового».
+function updater.history()
     if not updater.mine then
         updater.mine = {}
-        local version
         for _, line in ipairs(U.lines(U.fs.read(G.root .. '\\NEWS.md') or '')) do
-            version = line:match('^#%s*([%d%.]+)') or version
-            local item = line:match('^%-%s+(.+)$')
-            if item and version == G.version then table.insert(updater.mine, item) end
+            local version, item = line:match('^#%s*([%d%.]+)'), line:match('^%-%s+(.+)$')
+            if version then table.insert(updater.mine, { version = version, list = {} })
+            elseif item and #updater.mine > 0 then table.insert(updater.mine[#updater.mine].list, item) end
         end
     end
     return updater.mine

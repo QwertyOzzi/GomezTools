@@ -47,6 +47,8 @@ local function preview(look, x, y, w, h, lit)
     if lit > 0 then ui.frame(x - 3 * S, y - 3 * S, w + 6 * S, h + 6 * S, 'accent', lit, 9, 1.5 * S) end
 end
 
+M.preview = preview -- его же показывает страница «Что нового»
+
 local function choose(id)
     if cfg.look == id then return end
     cfg.look = id
@@ -159,6 +161,7 @@ local function ringCards()
         ui.frame(cx, cy, cw, h, on and 'accent' or 'line', on and 1 or 0.6 + 0.4 * hot, 6, on and 1.5 * S or 1)
         local tw = ui.measure(item.name, 'small')
         ui.text(cx + (cw - tw) / 2, cy + h + 4 * S, item.name, theme.mix(on and 'text' or 'text2', 'text', hot), 'small')
+        if item.id == 'ground' and not on and G.fresh.row == 'Аура' then ui.pill('новое', cx + cw - ui.pill('новое') - 6 * S, cy + 14 * S) end
         if hovered then ui.hover(item.about) end
         if pressed and not on then cfg.ring.look = item.id G.store.save() M.changed() end
     end
@@ -182,6 +185,7 @@ end
 local function drawRing()
     ui.gap(14)
     ringCards()
+    if G.fresh.row == 'Аура' and cfg.ring.look ~= 'ground' then ui.note('Аура «Аниме» есть у вида «Под ногами»: выбери его, и ниже появится строка «Аура».') end
     if cfg.ring.look == 'off' then
         ui.note('Кольцо рисует сама Аризона, тулс его не трогает.', 'text3')
         return

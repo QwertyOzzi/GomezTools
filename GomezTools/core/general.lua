@@ -197,38 +197,11 @@ local function bullets(x, y, room, lines, draw)
     return top
 end
 
-local function drawNews()
-    local news = G.updater.current()
-    if #news == 0 then return end
-    ui.section('Что нового в ' .. G.version)
-    local x, y, w = ui.place()
-    ui.finish(x, y, w, bullets(x, y, w, news, true))
-end
+general.bullets = bullets -- список нового на странице «Что нового»
 
 ---------------------------------------------------------------------- обновление
 
-local STEPS = { 'Проверить архив', 'Сохранить старую', 'Поставить новую', 'Запустить' }
-local function drawSteps(x, y, w, step)
-    local S = ui.S
-    STEPS[1] = G.updater.from == 'github' and 'Скачать с GitHub' or 'Проверить архив'
-    local part, cy = w / #STEPS, y + 11 * S
-    for i, name in ipairs(STEPS) do
-        local cx = x + part * (i - 0.5)
-        local done, now = i < step, i == step
-        if i > 1 then ui.line(cx - part + 16 * S, cy, cx - 16 * S, cy, i <= step and 'accent' or 'line', 1, 2 * S) end
-        ui.list():AddCircleFilled(Vec2(cx, cy), 11 * S, ui.c(done and 'accent' or 'surface'), 32)
-        ui.list():AddCircle(Vec2(cx, cy), 11 * S, ui.c((done or now) and 'accent' or 'line'), 32, 1.5 * S)
-        if done then
-            ui.line(cx - 4 * S, cy, cx - 1 * S, cy + 3.5 * S, 'onaccent', 1, 1.8 * S)
-            ui.line(cx - 1 * S, cy + 3.5 * S, cx + 4.5 * S, cy - 3 * S, 'onaccent', 1, 1.8 * S)
-        else
-            local tw, th = ui.measure(tostring(i), 'small')
-            ui.text(cx - tw / 2, cy - th / 2, tostring(i), now and 'accent' or 'text3', 'small')
-        end
-        local tw = ui.measure(name, 'small')
-        ui.text(cx - tw / 2, cy + 17 * S, name, (done or now) and 'text' or 'text2', 'small')
-    end
-end
+local setup = G.load('core/setup')
 
 -- Карточка с полосой слева: заголовок, пояснение, список и кнопка. true, если нажали.
 local function updateCard(title, hint, lines, button, kind)
@@ -257,13 +230,7 @@ local function drawUpdate()
     if not ui.sift and now - lookedAt > 3 and not updater.step and not updater.waiting then updater.look() updater.refresh() updater.opened() lookedAt = now end -- страница открыта: смотрим чаще
     ui.gap(12)
     if updater.step then
-        local x, y, w = ui.place()
-        local h = 88 * S
-        ui.box(x, y, w, h, 'surface')
-        ui.frame(x, y, w, h, 'line')
-        ui.list():AddRectFilled(Vec2(x, y), Vec2(x + 2 * S, y + h), ui.c('accent'))
-        drawSteps(x, y + 20 * S, w, updater.step)
-        ui.finish(x, y, w, h)
+        setup.draw()
     elseif updater.waiting then
         if updateCard(('GomezTools %s на месте'):format(updater.waiting), 'Новая версия включится, когда перезайдёшь в игру', {}, 'Перезапустить сейчас', 'ok') then
             updater.restart()
@@ -410,7 +377,7 @@ general.pages = {
     { id = 'keys',   title = 'Клавиши',        about = 'Все горячие клавиши в одном месте и команда /gomez', draw = function() drawKeys() drawCommand() end },
     { id = 'update', title = 'Обновление',     about = 'Новая версия с GitHub или из «Загрузок», возврат к прошлой', draw = function() G.prank.card() drawUpdate() end },
     { id = 'guard',  title = 'Сторож папки',   about = 'Следит за чужими скриптами в папке moonloader', draw = drawGuard },
-    { id = 'about',  title = 'О проекте',      about = 'Аккаунт, отчёт об ошибке, что нового и лицензия', draw = function() G.prank.card() drawProblems() drawState() drawNews() drawAbout() end },
+    { id = 'about',  title = 'О проекте',      about = 'Аккаунт, отчёт об ошибке и лицензия', draw = function() G.prank.card() drawProblems() drawState() drawAbout() end },
 }
 
 return general

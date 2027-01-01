@@ -811,10 +811,23 @@ function ui.row(label, hint, controlW, controlH, control, labelColor, hintColor)
         local top = y + (h - textH) / 2
         if ui.marked then ui.glow(x, top, lineH, label, ui.marked) end
         ui.text(x, top, label, labelColor or 'text', nil, dim())
+        if G.fresh and G.fresh.row == label then ui.pill('новое', x + ui.measure(label) + 8 * S, top + lineH / 2) end
         if hintH > 0 then ui.text(x, top + lineH, hint, hintColor or 'text2', 'small', dim(), room) end
     end
     if control then control(x + w - controlW, y + (h - controlH) / 2, controlW) end
     finish(x, y, w, h)
+end
+
+-- Метка «новое» или число: x левый край, y середина. Без x только ширина.
+function ui.pill(text, x, y)
+    local S = ui.S
+    local tw, th = ui.measure(text, 'small')
+    local w = max(floor(tw + 12 * S), floor(th))
+    if x then
+        ui.box(x, y - th / 2, w, th, 'accent', dim(), 9)
+        ui.text(x + (w - tw) / 2, y - th / 2, text, 'onaccent', 'small', dim())
+    end
+    return w
 end
 
 -- Подсветить в подписи то, что искали.

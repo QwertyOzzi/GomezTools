@@ -108,6 +108,8 @@ return {
     light    = function() return 'on', cfg.look == 'off' and 'работает, вид окон не меняет' or 'работает' end,
     start    = function() due = 0 end,
     ring     = M.ring,
+    looks    = looks, -- стили и образец показывает ещё и страница «Что нового»
+    preview  = function(...) return M.preview(...) end,
     stop     = function()
         window.drop('dialogs')
         window.drop('ring')

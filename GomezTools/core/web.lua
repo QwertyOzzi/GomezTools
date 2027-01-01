@@ -26,15 +26,16 @@ web.active = 0 -- сколько скачиваний MoonLoader ещё не з�
 -- owner: чей запрос. done(body): текст ответа или nil, если ответа нет. Приходит ровно один раз и всегда позже,
 -- на одном из следующих кадров. big: ответ большой, в память его не берём: done получит путь к файлу и сам его удалит. most: больше
 -- стольких байт не бывает, такой ответ обрываем и не читаем.
-function web.get(owner, url, done, seconds, big, most)
+function web.get(owner, url, done, seconds, big, most, heard)
     if web.closed then return end
     count, web.active = count + 1, web.active + 1
     local path = ('%s\\web_%d.tmp'):format(G.store.folder, count)
     local body, ready, over, late, huge
     -- Пока MoonLoader зовёт эту функцию, он держит свой замок: новый запрос прямо отсюда падает с «device or
     -- resource busy». Поэтому здесь только забираем ответ, а отдаём его ниже, из своего потока.
-    local ok, why = pcall(downloadUrlToFile, url, path, function(_, state, got)
+    local ok, why = pcall(downloadUrlToFile, url, path, function(_, state, got, total)
         if most and state == LOADING and (tonumber(got) or 0) > most then huge = true end
+        if heard and state == LOADING and tonumber(got) then heard(tonumber(got), tonumber(total) or 0) end
         if not ready and (state == SAVED and not big or state == OVER) then
             if huge then body = nil
             elseif big then

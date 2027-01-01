@@ -26,7 +26,7 @@ local function grouped(list)
     groups = {}
     for g, group in ipairs(GROUPS) do groups[g] = { title = group[1], tabs = {} } end
     for _, tab in ipairs(list) do
-        if tab.id == 'general' then groups.last = tab else
+        if tab.id == 'general' then groups.last = tab elseif tab.id == 'news' then groups.first = tab else
             local at = place[tab.id] or { #GROUPS, 100 }
             table.insert(groups[at[1]].tabs, tab)
             by[tab] = at[2]
@@ -42,6 +42,7 @@ local states, asked = {}, {}
 local DOT = { on = 'ok', bad = 'err', slow = 'warn', look = 'warn', off = 'text3' }
 local function dotOf(tab)
     local block = tab.block
+    if tab.id == 'news' then return end
     if not block then -- «Настройки тулса»: точка, только если есть о чём сказать
         if #G.problems > 0 then return 'err', 1, 'не всё загрузилось, см. «О проекте»' end
         if G.updater.found then return 'accent', 1, 'есть новая версия, см. «Обновление»' end
@@ -82,6 +83,18 @@ local function item(tab, x, y, w)
     local _, th = ui.measure('А')
     ui.text(x + 37 * S, y + (h - th) / 2, tab.title, ink)
     local dot, alpha, text = dotOf(tab)
+    -- метка «новое» вместо точки, если раздел жив. Не влезла рядом с длинным названием: точка в цвет меню
+    local fresh = tab.id == 'news' and G.fresh.count() or 0
+    local mark = fresh > 0 and tostring(fresh) or G.fresh.has(tab.id) and 'новое'
+    if mark and dot ~= 'err' then
+        local wide, from = ui.pill(mark), x + 37 * S + ui.measure(tab.title) + 5 * S
+        if from + wide <= x + w - 3 * S then
+            ui.pill(mark, math.max(from, x + w - 7 * S - wide), y + h / 2)
+            dot = nil
+        else
+            dot, alpha, text = 'accent', 1, 'здесь появилось новое'
+        end
+    end
     if hovered and dot and raw.GetIO().MousePos.x > x + w - 24 * S then ui.hover(tab.title .. ': ' .. text) end
     if dot then ui.list():AddCircleFilled(Vec2(floor(x + w - 12 * S) + 0.5, floor(y + h / 2) + 0.5), 3.2 * S, ui.c(dot, alpha), 16) end
     if pressed then pick(tab) end
@@ -110,6 +123,7 @@ local function pages(tab, x, y, w)
         local hot, lit = ui.hot(name, hovered), ui.anim(name .. 'on', i == current and 1 or 0, 18)
         local _, th = ui.measure('А', 'small')
         ui.text(left + 19 * S, at + (SUB * S - th) / 2, page.title, theme.mix(theme.mix('text2', 'text', 0.6 * hot), 'text', lit), 'small')
+        if G.fresh.has(tab.id, page.id) then ui.pill('новое', x + w - 7 * S - ui.pill('новое'), at + SUB * S / 2) end
         if pressed then pick(tab, page) end
     end
     local from, to = ui.travel('##subs' .. tab.id, (current - 1) * SUB + 4, current * SUB - 4)
@@ -156,7 +170,8 @@ function nav.side(x, y, h, list)
     local last = all.last
     local grown = ui.anim('##growgeneral', nav.query == '' and state.tab == last.id and 1 or 0, 16)
     local low = (ITEM + 14) * S + floor((#last.pages * SUB + 7) * S * grown + 0.5)
-    local top, bottom = y + 86 * S, y + h - low
+    ui.protect(nil, 'плашка обновления', G.fresh.plate, fx, fy + 36 * S, fw)
+    local top, bottom = y + 86 * S + G.fresh.tall, y + h - low
 
     raw.SetCursorScreenPos(Vec2(x, top))
     ui.width = w
@@ -165,6 +180,7 @@ function nav.side(x, y, h, list)
         px, pw = px - 6 * S, pw + 12 * S
         if nav.last ~= state.tab then nav.last, nav.reveal = state.tab, os.clock() + 0.6 end
         local at, _, th = py, ui.measure('А', 'small')
+        if all.first then at = item(all.first, px, at + 2 * S, pw) end
         for _, group in ipairs(all) do
             if #group.tabs > 0 then
                 ui.text(px + 8 * S, at + CAPTION * S - th - 3 * S, group.title, 'text3', 'small')
