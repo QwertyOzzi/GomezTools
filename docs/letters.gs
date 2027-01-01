@@ -5,7 +5,7 @@
 // тип «Веб-приложение», «Запуск от имени»: «От моего имени», «У кого есть доступ»: «Все». Адрес, который кончается на
 // /exec, вписать в GomezTools/core/letters.lua, строка DOOR.
 
-const KINDS = { start: 'новый человек', error: 'ошибка', fell: 'игра закрылась сама', broken: 'тулс не загрузился', test: 'проба' };
+const KINDS = { start: 'новый человек', error: 'ошибка', fell: 'игра закрылась сама', broken: 'тулс не загрузился', survey: 'анкета', test: 'проба' };
 const A_DAY = 60;      // писем в день всего: у Google предел 100
 const FROM_ONE = 8;    // от одного человека
 const SAME = 3;        // одинаковых ошибок от разных людей, дальше и так понятно
@@ -39,11 +39,13 @@ function take(m) {
   const sign = m.sign && m.version + ' ' + m.sign;
   if (day.all >= A_DAY || (day.from[m.id] || 0) >= FROM_ONE || sign && (day.same[sign] || 0) >= SAME) return 'ok, enough';
 
+  // Анкету шлют только те, кто разрешил. Ник и сервер в ней первыми строками, ставим их в тему письма
+  const who = m.kind === 'survey' && m.text.match(/^Ник: ([\w\[\].]{1,30})\r?\nСервер: ([^\r\n]{1,40})/);
   let people = Number(store.getProperty('people') || 0);
   if (m.kind === 'start') people++;
   MailApp.sendEmail({
     to: Session.getEffectiveUser().getEmail(),
-    subject: 'GomezTools ' + m.version + ': ' + KINDS[m.kind] + (m.kind === 'start' ? ', всего ' + people : ''),
+    subject: 'GomezTools ' + m.version + ': ' + KINDS[m.kind] + (m.kind === 'start' ? ', всего ' + people : '') + (who ? ', ' + who[1] + ', ' + who[2] : ''),
     body: m.text.slice(0, LONGEST) + '\n\nУстановка ' + m.id + (m.sign ? ', ошибка ' + m.sign : ''),
     name: 'GomezTools'
   });

@@ -37,7 +37,7 @@ forum.draft, forum.link, forum.files = draft, link, files
 local late = {} -- случилось, пока игра была свёрнута
 local function tell(text, kind, seconds)
     if not cfg.show then return end
-    if isGameWindowForeground() then return G.toast.show(text, kind, seconds) end
+    if G.win.front() then return G.toast.show(text, kind, seconds) end
     late[#late + 1] = { text, kind, 8 }
     if #late > 3 then table.remove(late, 1) end
 end
@@ -346,7 +346,7 @@ return {
     tick     = function(now)
         link.tick(now)
         if forum.asking and now - forum.asking > 95 then forum.asking = nil end
-        if late[1] and isGameWindowForeground() then
+        if late[1] and G.win.front() then
             for _, item in ipairs(late) do G.toast.show(unpack(item)) end
             late = {}
         end

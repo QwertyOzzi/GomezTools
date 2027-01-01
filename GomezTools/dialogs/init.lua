@@ -1,5 +1,5 @@
 -- GomezTools (c) 2026 Zagomez, t.me/attackpharse. License: GomezTools/LICENSE.txt
--- Блок «Диалоги»: стиль окон Аризоны, размер текста в них и снег, сакура или листья вокруг.
+-- Блок «Диалоги»: стиль окон Аризоны, размер текста в них и снег, сакура или листья вокруг. И свой таймер действия.
 -- Мысль перекрашивать диалоги из мода Arizona Dialog Reborn (автор elyrin), код и стили свои.
 local G = ...
 local U, E, window = G.util, G.events, G.window
@@ -31,11 +31,14 @@ end)
 local cfg = G.store.section('dialogs', {
     look = 'gomez', own = looks.OWN, size = { text = 100, list = 100, heads = 100, input = 100 }, icons = true,
     effect = 'auto', power = 'light', place = 'window', settle = true,
+    ring = { look = 'comet', size = 100, place = 'center', ink = 'own', name = true, aura = 'usual', force = 'most', flash = true, shake = true },
 })
 M.cfg = cfg
 if cfg.look ~= 'off' and cfg.look ~= 'own' and not looks.byId[cfg.look] then cfg.look = 'gomez' end
 
 M.season = G.load('dialogs/season', M)
+M.ring = G.load('dialogs/ring', M)
+if cfg.ring.look ~= 'off' and not M.ring.look.byId[cfg.ring.look] then cfg.ring.look = 'comet' end
 
 ------------------------------------------------------------------------- на страницу
 
@@ -48,6 +51,7 @@ local function send()
     local css = looks.css(cfg)
     window.set('dialogs', 'css', css ~= '' and css or nil)
     window.set('dialogs', 'place', M.season.current(cfg) ~= 'off' or nil)
+    window.set('ring', 'css', M.ring.css())
 end
 
 local function tick(now)
@@ -56,6 +60,7 @@ local function tick(now)
 end
 
 G.overlay.add('dialogs', 'снег у диалога', M.season.when, M.season.frame)
+G.overlay.add('dialogs', 'таймер действия', M.ring.when, M.ring.frame)
 
 --------------------------------------------------------------------------- пример окна
 
@@ -90,19 +95,23 @@ E.samp('dialogs', 'onSendDialogResponse', function(id) if id == SAMPLE then retu
 
 return {
     title    = 'Диалоги',
-    about    = 'Стили окон Аризоны, снег и листья вокруг них',
+    about    = 'Стили окон Аризоны, снег вокруг них и таймер действия',
     pages    = G.load('dialogs/page', M),
-    words    = { test = M.sample },
-    usage    = 'test',
+    words    = { test = M.sample, timer = M.ring.sample, ['таймер'] = M.ring.sample },
+    usage    = 'test, таймер',
     interval = 0.1,
     tick     = function(now)
         tick(now)
+        M.ring.tick(now)
         if sample > 0 and now >= sample then sample = 0 show() end
     end,
     light    = function() return 'on', cfg.look == 'off' and 'работает, вид окон не меняет' or 'работает' end,
     start    = function() due = 0 end,
+    ring     = M.ring,
     stop     = function()
         window.drop('dialogs')
+        window.drop('ring')
         M.season.stop()
+        M.ring.stop()
     end,
 }

@@ -50,6 +50,7 @@ local function parse(code)
     if args == nil and quote then args = U.json.decode((rest:gsub('\\(.)', '%1'))) end
     return event, args
 end
+A.parse = parse -- этим же читает события dialogs\ring.lua
 
 local WANTED = { 'setActiveView', 'rewardBanner.', CURSOR }
 local function wanted(text)

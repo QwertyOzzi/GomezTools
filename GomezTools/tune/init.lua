@@ -3,7 +3,8 @@
 -- Идея и названия пунктов из мода AutoTT (автор soqwerty), код свой.
 --
 -- Как это делается: нажимаем клавишу меню транспорта, окно от игрока прячем, читаем, что включено, и отвечаем только там,
--- где не так, как просили. Потом смотрим меню ещё раз: изменилось ли на самом деле.
+-- где не так, как просили. Потом смотрим меню ещё раз: изменилось ли на самом деле. На ходу сервер не переключает, поэтому
+-- нажимаем, только когда машина стоит, а поехала посреди настройки: закрываем меню и доделываем на остановке.
 local G = ...
 local U, E, window = G.util, G.events, G.window
 local menu = G.load 'core/carmenu'
@@ -17,6 +18,9 @@ local NEXT    = 1.5      -- и столько следующего окна по
 local BACK    = 0.5      -- а после закрытого внутреннего окна столько: чаще всего главное надо открывать заново
 local PATIENT = 15       -- столько ждём, пока игрок допишет в чат или закроет окно
 local WHOLE   = 45       -- дольше этого не возимся, что бы ни было
+local STILL   = 1        -- км/ч: медленнее машина стоит
+local CALM    = 0.5      -- и простоять она должна столько
+local KMH     = 179.28625 / 50 -- как у спидометра
 local MOST    = 24       -- и не отвечаем больше стольких раз
 
 local M = {}
@@ -102,6 +106,13 @@ local function carNow()
     if doesVehicleExist(car) and getDriverOfCar(car) == PLAYER_PED then return car end
 end
 
+-- Вверх и вниз не считаем: после гидравлики машина качается на месте.
+local function moving(car)
+    local x, y
+    if getCarSpeedVector then x, y = getCarSpeedVector(car) end
+    return (x and math.sqrt(x * x + y * y) or getCarSpeed(car)) * KMH >= STILL
+end
+
 local engines = {} -- номер машины на сервере -> заведена ли
 local function engineOf(car)
     local ok, id = sampGetVehicleIdByCarHandle(car)
@@ -164,7 +175,7 @@ end
 -- Прекратить. Если окно, которое мы спрятали, сервер ещё считает открытым, его надо закрыть.
 local function drop(text, state)
     if not job then return end
-    if job.dialog then pcall(reply, 0) elseif job.stage ~= 'wait' then tail = os.clock() + NEXT end
+    if job.dialog then pcall(reply, 0) elseif job.stage ~= 'wait' or job.parked and job.sends > 0 and os.clock() < job.quiet then tail = os.clock() + NEXT end
     release()
     job = nil
     if text then M.status, M.state = text, state end
@@ -180,8 +191,25 @@ local function start(car, only, before)
     if not any then M.status, M.state = 'Всё стоит на «Не менять», поэтому ничего не нажимаю', nil return end
     local now = os.clock()
     job = { car = car, want = want, done = {}, changed = before and before.changed or {}, failed = before and before.failed or {}, only = only, entered = {},
-        stage = 'wait', at = now + START, till = now + PATIENT, last = now + WHOLE, sends = 0, key = menuKey, late = 0 }
+        stage = 'wait', at = now + START, till = now + PATIENT, last = now + WHOLE, sends = 0, base = 0, tried = {}, key = menuKey, late = 0 }
     M.status, M.state = 'Настраиваю машину', nil
+end
+
+-- Едет: закрываем меню и ждём остановки. Сколько угодно, время настройки пока не идёт.
+local function park(now)
+    if job.dialog then reply(0) end
+    if not job.parked then
+        job.parked, job.quiet = true, now + NEXT -- до quiet сервер ещё может прислать окно на наш ответ, дальше их открывает игрок
+        M.status, M.state = 'Жду, пока машина остановится', nil
+    end
+    job.stage, job.entered, job.base, job.again, job.back = 'wait', {}, job.sends, nil, nil
+    job.at, job.till, job.last = math.max(job.at, now + CALM), now + PATIENT, now + WHOLE
+end
+
+-- Нажали, а машина поехала: сервер мог и отказать. Это не «не получилось», нажмём ещё раз.
+local function forget()
+    job.tried[job.touched] = true
+    job.touched, job.pressed, job.looked = nil, nil, nil
 end
 
 local function title(id, value) return ('%s: %s'):format(byId[id].name, byId[id].byId[value][2]) end
@@ -205,23 +233,24 @@ end
 local function close(id, how)
     job.done[id], job.again = true, nil
     if job.touched == id then job.touched = nil end
-    if how == 'ok' and job.pressed == id then table.insert(job.changed, title(id, job.want[id]))
+    if how == 'ok' and (job.pressed == id or job.tried[id]) then table.insert(job.changed, title(id, job.want[id]))
     elseif how == 'fail' then table.insert(job.failed, byId[id].name)
     elseif how == 'later' then job.later = true end
     job.pressed = nil
 end
 
 local function press(id, row)
-    job.touched, job.pressed = id, id
+    job.touched, job.pressed, job.drove = id, id, nil
     reply(1, row)
 end
 
-local function atRoot(list)
+local function atRoot(list, rolling, now)
     local touched = job.touched
     if touched then -- нажимали: смотрим, что вышло. Внутренние окна проверяются сами, у них свои отметки
         local row = find(list, byId[touched].text)
         local state = row and stateOf(touched, row)
         if state == job.want[touched] then close(touched, 'ok')
+        elseif job.drove then forget()
         elseif byId[touched].title and not state and job.pressed == touched and not job.looked then job.looked = true -- по главному меню не видно, заглянем внутрь ещё раз
         else close(touched, 'fail') end
     end
@@ -233,6 +262,7 @@ local function atRoot(list)
             if missing(row) then close(id, 'none')
             elseif stateOf(id, row) == want then close(id, 'ok')
             elseif id == 'strobe' and not job.only and engineOf(job.car) == false then close(id, 'later')
+            elseif rolling then return park(now)
             elseif item.title and (job.entered[id] or 0) >= 2 then close(id, 'fail') -- внутрь не пускает
             elseif item.title then
                 job.stage, job.entered[id] = id, (job.entered[id] or 0) + 1
@@ -246,7 +276,8 @@ local function atRoot(list)
     finish()
 end
 
-local function atChild(list, id)
+local function atChild(list, id, rolling, now)
+    if job.touched == id and job.drove then forget() end
     local row = find(list, byId[id].byId[job.want[id]][3])
     local how = missing(row) and 'fail' or chosen(row) and 'ok' or job.touched == id and 'fail'
     job.stage = 'root'
@@ -256,12 +287,13 @@ local function atChild(list, id)
         job.till, job.back = os.clock() + BACK, true
         return
     end
+    if rolling then return park(now) end
     job.looked = nil
     press(id, row)
 end
 
 local function safe()
-    return not window.busy() and not window.at and not G.hotkeys.typing() and not sampIsCursorActive() and not G.win.cursorShown() and isGameWindowForeground()
+    return not window.busy() and not window.at and not G.hotkeys.typing() and not sampIsCursorActive() and not G.win.cursorShown() and G.win.front()
 end
 
 E.samp('tune', 'onShowDialog', function(id, style, title, _, _, text)
@@ -278,15 +310,17 @@ E.samp('tune', 'onShowDialog', function(id, style, title, _, _, text)
         shut = id
         return false
     end
-    if not job or job.stage == 'wait' and job.sends == 0 then return end
+    if not job or job.stage == 'wait' and (job.sends == 0 or job.parked and os.clock() > job.quiet) then return end
     local board = kind == 'board' and (job.key == KEY or os.clock() < job.late)
     if not kind or kind ~= 'root' and not board and kind ~= job.stage and kind ~= job.touched then
+        if job.parked then return end
         job.dialog = nil
         drop('Сервер открыл другое окно, остановился', nil) -- чужое окно показываем игроку
         if kind then tail = 0 end -- бортовой показан: его следующие куски тоже не прячем
         return
     end
     window.hidden()
+    job.parked = nil
     if kind == 'board' and job.key == SERVICE then return false end -- его последний кусок опоздал, мы это окно уже закрыли
     job.id, job.dialog, job.back = id, { list = list, kind = kind }, nil
     if job.stage == 'wait' then job.stage = kind end -- опоздало: клавишу нажимать уже не надо
@@ -306,7 +340,7 @@ E.samp('tune', 'onServerMessage', function(_, text)
 end)
 
 E.on('tune', 'onWindowMessage', function(message, key)
-    if message == 0x100 and key == 0x1B and job then drop('Остановлено клавишей Esc', nil) end
+    if message == 0x100 and key == 0x1B and job and not job.parked then drop('Остановлено клавишей Esc', nil) end
 end)
 
 local function step(now)
@@ -314,7 +348,9 @@ local function step(now)
         if now < down then return end
         release()
     end
-    if now > job.last or job.sends > MOST then return drop('Слишком долго, остановился', 'bad') end
+    if now > job.last or job.sends - job.base > MOST then return drop('Слишком долго, остановился', 'bad') end
+    local rolling = moving(job.car)
+    if rolling then job.drove = true end
     if job.cold then
         job.cold = nil
         close('strobe', job.only and 'fail' or 'later')
@@ -330,13 +366,15 @@ local function step(now)
             job.stage, job.at, job.till = 'wait', now + 0.4, now + PATIENT
             return
         end
-        if dialog.kind == 'root' then job.stage = 'root' return atRoot(dialog.list) end
-        return atChild(dialog.list, dialog.kind)
+        if dialog.kind == 'root' then job.stage = 'root' return atRoot(dialog.list, rolling, now) end
+        return atChild(dialog.list, dialog.kind, rolling, now)
     end
     if job.stage == 'wait' then
+        if rolling or job.parked and not safe() then return park(now) end
         if now > job.till then return drop('Не дождался, пока закроешь окно или чат', 'bad') end
         if now < job.at or not safe() then return end
         job.stage, job.till, down, held = 'root', now + ANSWER, now + 0.12, job.key
+        if job.parked then job.parked, M.status = nil, 'Настраиваю машину' end
         G.hotkeys.mute(held, 0.5)
         setVirtualKeyDown(held, true)
     elseif now > job.till then
@@ -367,7 +405,11 @@ function M.tick(now)
     if asked then
         asked = false
         drop()
-        if car then start(car) else M.status, M.state = 'Сначала сядь за руль', nil G.toast.show('Сначала сядь за руль', 'warn') end
+        if car then
+            start(car)
+            if job then job.hand = true end
+            if job and moving(car) then G.toast.show('Остановись, и настрою: на ходу не переключается', nil, 4) end
+        else M.status, M.state = 'Сначала сядь за руль', nil G.toast.show('Сначала сядь за руль', 'warn') end
     elseif retry and not job then
         if retry.car ~= car or cfg.strobe ~= retry.want then retry = nil
         elseif engineOf(car) then start(car, 'strobe', retry) end
@@ -382,14 +424,19 @@ function M.tick(now)
     if job then step(now) end
 end
 
-function M.working() return job ~= nil end
+function M.working() return job ~= nil and not job.parked end -- пока едем, меню не трогаем
 function M.waits() return retry ~= nil end
 
 -- Настройку поменяли: недоделанное бросаем, оно уже по старым.
 function M.changed(known)
+    local parked = job and job.parked and job
     drop('Настройки поменялись, применю в следующий раз', nil)
     retry = nil
     M.panel(known)
+    if parked and (cfg.auto or parked.hand) then -- ещё едем: остановимся и поставим уже новое
+        start(parked.car)
+        if job then job.hand = parked.hand end
+    end
 end
 
 window.on('tune', 'set', function(id, value)

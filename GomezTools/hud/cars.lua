@@ -44,7 +44,7 @@ end
 local function nameOf(model)
     local ok, key = pcall(getNameOfVehicleModel, model)
     local text = ok and type(key) == 'string' and key ~= '' and getGxtText(key) or ''
-    text = U.trim(U.utf(text):gsub('~.-~', ''))
+    text = U.gxt((text:gsub('~.-~', '')))
     return text ~= '' and not text:find('%c') and not text:lower():find('missing') and U.cut(text, 24) or nil
 end
 
@@ -68,6 +68,7 @@ local function add(model, plate)
     local own, same = find(model, plate)
     if own then
         own.plate = own.plate or plate
+        own.name = nameOf(model) or own.name -- до 1.19.2 русские названия записывались кракозябрами
         return own
     end
     if #book.list >= MOST then -- уходит та, на которой не ездили дольше всех

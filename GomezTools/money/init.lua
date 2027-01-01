@@ -357,7 +357,9 @@ E.on('money', 'onReceivePacket', function(id, bs)
         if raknetBitStreamReadInt8(bs) == 17 then
             raknetBitStreamReadInt32(bs)
             local length, packed = raknetBitStreamReadInt16(bs), raknetBitStreamReadInt8(bs)
-            if length > 40 and length < 220 and floor(raknetBitStreamGetNumberOfUnreadBits(bs) / 8) >= length + (packed ~= 0 and packed or 0) then
+            -- Текст длиннее 64 знаков сервер сжимает (packed), и байтов в пакете меньше, чем length. У денег так с 10 миллиардов
+            -- на руках. Сверять с length можно только несжатый, за границей сжатого следит сам DecodeString.
+            if length > 40 and length < 220 and floor(raknetBitStreamGetNumberOfUnreadBits(bs) / 8) >= (packed ~= 0 and 3 or length) then
                 local text = packed ~= 0 and raknetBitStreamDecodeString(bs, length + packed) or packed == 0 and raknetBitStreamReadString(bs, length)
                 local value = text and text:match("executeEvent%('event%.player%.updateMoney',[^%d%-]*(%d+)")
                 if value then arrive(tonumber(value)) end

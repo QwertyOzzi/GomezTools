@@ -138,6 +138,12 @@ local wanted    -- нужное состояние; nil, пока аккаунт
 local account = G.account
 local function say(text, kind) G.chat.say(text, 'Анти-АФК', kind) end
 
+-- Включить можно всегда, а выключать на свёрнутой игре нельзя: она встанет на паузу, и после возврата в неё картинка
+-- так и останется стоять до перезапуска. Поэтому ждём, пока игра снова на экране.
+local function switch(on)
+    if on or G.win.front() then engine.set(on) end
+end
+
 -- Один и тот же ник на другом сервере другой аккаунт, поэтому сервер тоже сверяем.
 local here = account.sameServer
 
@@ -313,6 +319,7 @@ return {
             return
         end
         initial = engine.get()
+        if cfg.kept then initial, cfg.kept = false, nil G.store.save() end -- прошлый запуск оставил включённым
         account.needUid()
         if account.online then
             known = true
@@ -324,15 +331,20 @@ return {
     tick = function()
         if not engine then return end
         -- держим нужное состояние, даже если его сбросили извне
-        if wanted ~= nil and engine.get() ~= wanted then engine.set(wanted) end
-        if engine.freeCursor then engine.freeCursor(wanted == true and not isGameWindowForeground()) end
+        if wanted ~= nil and engine.get() ~= wanted then switch(wanted) end
+        if engine.freeCursor then engine.freeCursor(wanted == true and not G.win.front()) end
     end,
 
     -- при остановке возвращаем всё как было
     stop = function(quit)
         if quit or not engine then return end
-        if engine.freeCursor then engine.freeCursor(false) end
-        if initial ~= nil then engine.set(initial) end
+        if engine.get() and not initial and not G.win.front() then -- тулс перезагружают на свёрнутой игре
+            cfg.kept = true
+            G.store.save()
+        else
+            if engine.freeCursor then engine.freeCursor(false) end
+            if initial ~= nil then switch(initial) end
+        end
         wanted, manual = nil, nil
     end,
 }

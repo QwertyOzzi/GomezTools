@@ -55,7 +55,7 @@ end
 local function zone()
     local ok, name = pcall(function()
         local x, y, z = getCharCoordinates(PLAYER_PED)
-        return U.trim(U.utf(getGxtText(getNameOfZone(x, y, z))))
+        return U.gxt(getGxtText(getNameOfZone(x, y, z)))
     end)
     return ok and name ~= '' and name or 'Место неизвестно'
 end
@@ -139,7 +139,7 @@ local function complete(path) -- PNG дописан до конца
 end
 
 local function pressF8(item)
-    if isPauseMenuActive() or not isGameWindowForeground() then return end
+    if isPauseMenuActive() or not G.win.front() then return end
     local held = os.clock() + 1 -- твоё собственное нажатие должно закончиться
     while isKeyDown(F8) and os.clock() < held do wait(0) end
     local started = os.time()

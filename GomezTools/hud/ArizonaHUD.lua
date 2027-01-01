@@ -7165,9 +7165,13 @@ local function receiveHudPacket(id, bs)
             local unreadBits = raknetBitStreamGetNumberOfUnreadBits(bs)
             local unreadBytes = math.floor(unreadBits / 8)
             local needBytes = (encoded ~= 0) and (length + encoded) or length
-            if length > 0 and length < 4096 and unreadBytes >= needBytes then
+            -- [GomezTools] Сжатый текст занимает меньше байтов, чем needBytes, и сумма от 10 миллиардов терялась, см. money\init.lua.
+            -- Остальные короткие сжатые события пропускаем, как и раньше.
+            local whole = unreadBytes >= needBytes
+            if length > 0 and length < 4096 and (whole or encoded ~= 0 and length < 220) then
                 local text = (encoded ~= 0) and raknetBitStreamDecodeString(bs, needBytes) or
                     raknetBitStreamReadString(bs, length)
+                if not whole and text and not text:find("event.player.updateMoney", 1, true) then text = nil end
                 if text and text:find("window.executeEvent('event.", 1, true) then
                     local event, data = text:match("^window.executeEvent%('(.-)',%s*(.-)%s*%);?$")
                     if not event then

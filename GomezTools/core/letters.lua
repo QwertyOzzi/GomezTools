@@ -2,7 +2,7 @@
 -- Письма автору: один раз «тулс запустили у нового человека» и дальше только о поломках. Сначала говорим об этом
 -- в чате и ждём минуту, выключатель в «О проекте». Ника, чата, денег и токенов в письме нет: текст проходит через
 -- report.clean, последнее письмо лежит в data\letter.txt. Уходит на страницу автора в Google (её код: docs\letters.gs),
--- адреса почты в проекте нет.
+-- адреса почты в проекте нет. Кто разрешил, у того раз в неделю уходит ещё анкета с ником: core\survey.lua.
 local G = ...
 local U, win, account = G.util, G.win, G.account
 local fs = U.fs
@@ -39,9 +39,10 @@ local function author() return G.byId.test ~= nil end -- у автора ест�
 local sending, notBefore, tries = false, os.clock() + 30, 0 -- первые полминуты тулс ещё запускается
 
 -- done(ok): дошло или нет. Ушло, а ответа не дождались: считаем, что дошло, второй такой же не нужен.
-local function send(kind, sign, text, done)
+-- head: то, что чистить нельзя, ник в анкете.
+local function send(kind, sign, text, done, head)
     sending, tries = true, tries + 1
-    text = U.cut(G.report.clean(text), LONGEST)
+    text = U.cut((head or '') .. G.report.clean(text), LONGEST)
     fs.write(COPY, '\239\187\191' .. text)
     local body = U.json.encode({ kind = kind, version = G.version, id = cfg.id, sign = sign, text = text })
     G.web.post(nil, DOOR, 'application/json; charset=utf-8', body, function(answer, gone)
@@ -126,7 +127,21 @@ local function next_()
     end)
 end
 
+-- Анкета: одна попытка за запуск. Не дошла, уйдёт в следующий раз, а письма о поломках из-за неё не ждут.
+local formed = false
+local function form()
+    formed = true
+    send('survey', '', G.survey.text(), function(ok)
+        tries = 0
+        if ok then G.survey.sent() end
+    end, G.survey.head())
+end
+
 -- Для раздела «Проверка» у автора
+function letters.probeForm(done)
+    if not letters.ready then return done(false, 'адрес страницы ещё не вписан') end
+    send('survey', '', G.survey.text(), done, G.survey.head())
+end
 function letters.probe(done)
     if not letters.ready then return done(false, 'адрес страницы ещё не вписан') end
     send('test', '', 'Пробное письмо: если ты его читаешь, всё работает.\r\n\r\n' .. G.report.build(), done)
@@ -164,7 +179,9 @@ G.events.tick(function(now)
         checked = true
         if #G.problems > 0 then letters.heard() end
     end
-    if not cfg.on or author() then return end
+    if author() then return end
+    if not formed and not sending and now >= notBefore and G.survey.due() then return form() end
+    if not cfg.on then return end
     if not cfg.told then
         if not account.spawned or G.hello.pending then return end
         cfg.told, grace = true, now + GRACE

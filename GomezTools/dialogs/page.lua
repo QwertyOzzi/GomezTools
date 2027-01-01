@@ -4,7 +4,7 @@ local G, M = ...
 local U, ui, theme = G.util, G.ui, G.theme
 local raw = require 'mimgui'
 local Vec2 = raw.ImVec2
-local cfg, looks, season = M.cfg, M.looks, M.season
+local cfg, looks, season, ring = M.cfg, M.looks, M.season, M.ring
 
 local COLUMNS, CARD = 4, 104
 
@@ -138,12 +138,84 @@ local function drawSeason()
     ui.gap(16)
 end
 
+local WIDE, TALL = 4, 130
+local function ringCards()
+    if ui.sift then return end -- идёт поиск: образцам там не место
+    local S = ui.S
+    local x, y, w = ui.place()
+    local items = { { id = 'off', name = 'Как у Аризоны', about = 'Белое кольцо самой игры' } }
+    for i, one in ipairs(ring.look.list) do table.insert(items, i, one) end
+    local gap = 14 * S
+    local cw = math.floor((w - gap * (WIDE - 1)) / WIDE)
+    for i, item in ipairs(items) do
+        local cx, cy = x + (i - 1) % WIDE * (cw + gap), y + 6 * S + math.floor((i - 1) / WIDE) * TALL * S
+        local name, h = '##ring' .. item.id, 100 * S
+        local pressed, hovered = ui.zone(name, cx, cy, cw, (TALL - 8) * S)
+        local on, hot = cfg.ring.look == item.id, ui.hot(name, hovered)
+        ui.box(cx, cy, cw, h, 0x0B0E13, 1, 6)
+        ui.list():PushClipRect(Vec2(cx, cy), Vec2(cx + cw, cy + h), true)
+        ring.preview(item.id, cx + cw / 2, cy + h / 2, cw, h)
+        ui.list():PopClipRect()
+        ui.frame(cx, cy, cw, h, on and 'accent' or 'line', on and 1 or 0.6 + 0.4 * hot, 6, on and 1.5 * S or 1)
+        local tw = ui.measure(item.name, 'small')
+        ui.text(cx + (cw - tw) / 2, cy + h + 4 * S, item.name, theme.mix(on and 'text' or 'text2', 'text', hot), 'small')
+        if hovered then ui.hover(item.about) end
+        if pressed and not on then cfg.ring.look = item.id G.store.save() M.changed() end
+    end
+    ui.finish(x, y, w, math.ceil(#items / WIDE) * TALL * S + 6 * S)
+end
+
+local trial = { seconds = 3 }
+local function drawAnime()
+    ui.choice('Сила', 'Насколько широко вырывается аура', ring.FORCES, cfg.ring, 'force')
+    ui.bool('Вспышка', 'Белая, в самом конце отсчёта', cfg.ring, 'flash')
+    ui.bool('Дрожь', 'Дрожит сама аура, камера стоит на месте', cfg.ring, 'shake')
+    local items, S, wide = { { 3, '3 сек' }, { 10, '10 сек' }, { 30, '30 сек' } }, ui.S, 0
+    for _, item in ipairs(items) do wide = wide + ui.measure(item[2], 'small') + 24 * S end
+    local button = ui.measure('Проверить') + 24 * S
+    ui.row('Посмотреть в игре', 'Меню закроется, аура пойдёт вокруг персонажа', wide + 10 * S + button, 28 * S, function(x, y)
+        trial.seconds = ui.choiceAt('##ringtrial', x, y, items, trial.seconds) or trial.seconds
+        if ui.buttonAt('##ringtry', x + wide + 10 * S, y, button, 'Проверить', 'main') then ring.try(trial.seconds) end
+    end)
+end
+
+local function drawRing()
+    ui.gap(14)
+    ringCards()
+    if cfg.ring.look == 'off' then
+        ui.note('Кольцо рисует сама Аризона, тулс его не трогает.', 'text3')
+        return
+    end
+    ui.section('Как показывать')
+    ui.slide('Размер', '100% как у Аризоны', cfg.ring, 'size', 60, 180, 5, '%d%%')
+    if cfg.ring.look ~= 'ground' then ui.choice('Где', nil, ring.PLACES, cfg.ring, 'place') end
+    local anime = cfg.ring.look == 'ground' and cfg.ring.aura == 'anime'
+    if cfg.ring.look == 'ground' then ui.choice('Аура', nil, ring.AURAS, cfg.ring, 'aura') end
+    if not anime then ui.choice('Цвет', nil, ring.INKS, cfg.ring, 'ink') end -- у «Аниме» цвета свои
+    ui.bool('Название дела', 'Что сейчас делаешь, так его называет сервер', cfg.ring, 'name')
+    if anime then drawAnime() end
+    ui.gap(8)
+    ui.note('Рисует видеокарта, а не браузер игры. Ничего не делаешь, и таймер не рисуется, кадров не берёт.', 'text3')
+    ui.gap(16)
+end
+
+local function ringFooter()
+    local x, y = ui.place()
+    if ui.buttonAt('##ringsample', x, y, 150 * ui.S, 'Показать пример', 'main') then ring.sample() end
+    if ui.buttonAt('##ringreset', x + 160 * ui.S, y, nil, 'Сбросить') then
+        local keep = {}
+        for key in pairs(cfg) do keep[key] = key ~= 'ring' end
+        G.store.reset('dialogs', keep)
+        M.changed()
+    end
+end
+
 local function footer()
     local x, y = ui.place()
     local w = ui.buttonAt('##dialogsample', x, y, 150 * ui.S, 'Показать пример', 'main')
     if w then M.sample() end
     if ui.buttonAt('##dialogreset', x + 160 * ui.S, y, nil, 'Сбросить') then
-        G.store.reset('dialogs')
+        G.store.reset('dialogs', { ring = true }) -- у таймера свой сброс
         M.changed()
     end
 end
@@ -151,4 +223,5 @@ end
 return {
     { id = 'look', title = 'Стиль', about = 'Как выглядят окна сервера: списки, ввод, сообщения', draw = drawLook, footer = footer },
     { id = 'season', title = 'Снег и листья', about = 'Что падает вокруг открытого диалога', draw = drawSeason, footer = footer },
+    { id = 'ring', title = 'Таймер действия', about = 'Кольцо с секундами, которое идёт, пока что-то делаешь', draw = drawRing, footer = ringFooter },
 }

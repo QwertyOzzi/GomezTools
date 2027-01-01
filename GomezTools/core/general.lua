@@ -111,7 +111,16 @@ local function drawState()
         ui.bool('Сообщать автору о поломках', 'Ошибка тулса или вылет игры уйдут автору сами, до пяти раз в день. И один раз, что тулс у тебя запустился. Ника, чата, денег и паролей там нет', letters.cfg, 'on')
         if letters.written() and ui.action('Что ушло автору', letters.at and 'Последнее письмо сегодня в ' .. os.date('%H:%M', letters.at) or 'Последнее письмо целиком', 'Посмотреть') then letters.open() end
     end
-    local report = G.report
+    local report, survey = G.report, G.survey
+    if letters.ready then
+        if ui.bool('Делиться данными о компьютере', 'Раз в неделю автору уйдут ' .. survey.LIST .. '. Чата, денег и паролей там нет', survey.cfg, 'on') then
+            survey.decide(survey.cfg.on)
+        end
+        if ui.action('Что уйдёт в этой анкете', 'Покажу её целиком, отправлять не буду', 'Посмотреть') then survey.preview() end
+        if ui.action('Политика конфиденциальности', 'Что тулс хранит, что и куда отправляет. Хочешь, чтобы автор удалил твои письма: напиши ему и назови номер ' .. letters.cfg.id, 'Открыть') then
+            G.win.open(G.updater.site .. '/blob/main/PRIVACY.md')
+        end
+    end
     if not report.text then
         if ui.action('Отчёт для автора', 'Версия, что включено, ошибки и замеры. Ника, чата, денег и токенов в нём нет. Меню закроется на 4 секунды: померю игру без него', 'Собрать') then
             report.collect()

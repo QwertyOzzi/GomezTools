@@ -19,6 +19,7 @@ local value = ffi.new('long long[1]')
 kernel.gt_perfRate(value)
 local rate = tonumber(value[0]) -- у os.clock в игре шаг целая миллисекунда, для таких чисел мало
 local function clock() kernel.gt_perfNow(value) return tonumber(value[0]) / rate end
+report.clock = clock
 
 ------------------------------------------------------------------ чистка
 
@@ -118,6 +119,8 @@ local function writer(out)
         out[#out + 1] = (name and name .. ': ' or '') .. (ok and tostring(text) or 'не узнал')
     end
 end
+
+report.writer = writer
 
 local function game(line)
     line(nil, function() return ('GomezTools %s%s, отчёт от %s'):format(G.version, G.updater.cfg.beta and ', бета-канал' or '', os.date('%d.%m.%Y %H:%M')) end)

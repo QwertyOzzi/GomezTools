@@ -65,6 +65,7 @@ ffi.cdef [[
     int __stdcall gt_flashWindow(gt_flash* info) __asm__("FlashWindowEx");
     typedef struct { unsigned int size, flags; void* shape; long x, y; } gt_cursor;
     int __stdcall gt_cursorInfo(gt_cursor* info) __asm__("GetCursorInfo");
+    void* gt_frontWindow(void) __asm__("GetForegroundWindow");
     int __stdcall gt_playSound(const char* sound, void* module, unsigned long flags) __asm__("PlaySoundA");
 
     typedef struct { unsigned long a; unsigned short b, c; unsigned char d[8]; } gt_guid;
@@ -386,6 +387,19 @@ function win.cursorShown()
         return user32.gt_cursorInfo(cursor) ~= 0 and bit.band(cursor.flags, 1) ~= 0 and cursor.shape ~= nil
     end)
     return ok and shown
+end
+
+-- Игра сейчас перед глазами или свёрнута. isGameWindowForeground из MoonLoader с включённым Анти-АФК всегда отвечает «да»:
+-- она смотрит на отметку в самой игре, а её Анти-АФК и подменяет. Поэтому спрашиваем Windows.
+function win.front()
+    local ok, front = pcall(function()
+        user32 = user32 or ffi.load('user32')
+        local own = readMemory(0xC8CF88, 4, false) % 2 ^ 32
+        if own == 0 then error('окна ещё нет', 0) end
+        return tonumber(ffi.cast('uintptr_t', user32.gt_frontWindow())) == own
+    end)
+    if ok then return front end
+    return isGameWindowForeground()
 end
 
 -- Мигать значком на панели задач, пока игру не развернут.

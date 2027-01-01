@@ -335,6 +335,23 @@ local GROUPS = {
     { ids = { 'ping' }, read = function(now, _, time) readPing(now, time) end },
 }
 
+-- Что за компьютер, в гигабайтах: для анкеты автору, см. core\survey.lua.
+function sensors.about()
+    local found = {}
+    pcall(function()
+        local now = {}
+        readRam(now)
+        found.ram, found.game, found.gameMax = now.ramMax and floor(now.ramMax + 0.5), now.gameUsed, now.gameMax
+    end)
+    pcall(function()
+        local one = card or findCard()
+        if not one then return end
+        found.card, found.cardMemory = one.name, one.size >= GB / 2 and floor(one.size / GB + 0.5) or nil
+        if one ~= card then gdi.gt_cardClose(ffi.new('unsigned int[1]', one.handle)) end
+    end)
+    return found
+end
+
 -- want: какие показатели нужны, every: как часто их обновлять. true, если что-то обновилось.
 function sensors.update(time, every, want)
     local fresh = false

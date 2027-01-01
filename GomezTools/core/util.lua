@@ -15,6 +15,22 @@ local U = { u8 = u8 }
 function U.cp(text) return u8:decode(tostring(text)) end
 function U.utf(text) return u8:encode(tostring(text)) end
 
+-- Слова самой игры (getGxtText) записаны её собственным шрифтом, а не cp1251: «Гора Чиллиад» через U.utf выходит кракозябрами.
+-- Буквы, похожие на латинские, латинскими там и стоят.
+local GAME = {}
+for code, letter in ('80Б 81Ф 82Г 83Д 84Ж 85И 86Й 87Л 88З 89Ц 8AЩ 8BВ 8CП 8DЧ 8EШ 8FТ 90Ъ 91Ы 92Ь 93Э 94Ю 95Я 96М 97б 98ф 99г 9Aд 9Bж 9Cи 9Dй 9Eл 9Fз '
+    .. 'A0ц A1щ A2в A3п A4ч A5ш A6т A7ъ A8ы A9ь AAэ ABю ACя ADН AEн AFм'):gmatch('(%x%x)(%S+)') do GAME[string.char(tonumber(code, 16))] = letter end
+local TWINS = { A = 'А', B = 'В', C = 'С', E = 'Е', H = 'Н', K = 'К', M = 'М', O = 'О', P = 'Р', T = 'Т', X = 'Х', Y = 'У',
+    a = 'а', c = 'с', e = 'е', k = 'к', o = 'о', p = 'р', x = 'х', y = 'у' }
+function U.gxt(text)
+    if not text:find('[\128-\255]') then return U.trim(text) end
+    if text:find('[\192-\255]') then return U.trim(U.utf(text)) end -- другая русификация, в ней обычная cp1251
+    return U.trim((text:gsub('[%a\128-\255]+', function(word)
+        for letter in word:gmatch('%a') do if not TWINS[letter] then return end end -- слово и правда латинское
+        return (word:gsub('.', function(c) return TWINS[c] or GAME[c] or '' end))
+    end)))
+end
+
 -- moonloader.log тоже в кодировке игры.
 function U.log(text) print(U.cp(text)) end
 

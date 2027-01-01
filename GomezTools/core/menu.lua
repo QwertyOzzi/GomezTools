@@ -185,6 +185,7 @@ local function drawBody(list, x, y, w)
         ui.protect(id, 'меню', draw) -- страница сама делит окно
     else
         ui.scroll('##body' .. tab.id .. (page and page.id or ''), footer and 60 or 0, function()
+            ui.protect(nil, 'вопрос про анкету', G.survey.ask)
             ui.protect(id, 'меню', draw)
             ui.gap(16)
         end)

@@ -1,4 +1,4 @@
-# 1.19.1
+# 1.19.2
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -42,6 +42,7 @@ GomezTools/core/roots.lua
 GomezTools/core/seal.lua
 GomezTools/core/snow.lua
 GomezTools/core/store.lua
+GomezTools/core/survey.lua
 GomezTools/core/theme.lua
 GomezTools/core/toast.lua
 GomezTools/core/ui.lua
@@ -55,6 +56,9 @@ GomezTools/core/zip.lua
 GomezTools/dialogs/init.lua
 GomezTools/dialogs/looks.lua
 GomezTools/dialogs/page.lua
+GomezTools/dialogs/ring.lua
+GomezTools/dialogs/ring_anime.lua
+GomezTools/dialogs/ring_look.lua
 GomezTools/dialogs/season.bin
 GomezTools/dialogs/season.lua
 GomezTools/files.txt
