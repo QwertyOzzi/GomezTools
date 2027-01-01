@@ -28,7 +28,10 @@ function menu.show(target)
     if not menu.open then
         nav.query = ''
         local now, part = os.clock(), menu.seen()
-        if part == 0 then menu.since = now end -- с этого времени рисуется лого
+        if part == 0 then
+            menu.since = now -- с этого времени рисуется лого
+            G.prank.closed()
+        end
         menu.open, menu.from = true, now - part * SHOW
         for _, block in ipairs(G.blocks) do
             if block.running and block.opened then G.events.guard(block.id, 'открытие меню', block.opened) end
@@ -61,7 +64,7 @@ function menu.toggle(target)
     if menu.open and same then menu.hide() else menu.show(target) end
 end
 
-G.hotkeys.add { id = 'menu', title = 'Открыть и закрыть меню', default = { key = 122 }, fn = function() menu.toggle() end }
+G.hotkeys.add { id = 'menu', title = 'Открыть и закрыть меню', default = { key = 114 }, fn = function() menu.toggle() end }
 
 -- Esc закрывает меню, а не открывает паузу. Сначала отдаём его полю ввода или списку.
 local escHeld = false
@@ -317,9 +320,13 @@ local function drawWindow()
     ui.width, ui.popup = nil, false
     local list = menu.tabs()
     local p = raw.GetWindowPos()
-    ui.protect(nil, 'снег', G.snow.block)
-    ui.protect(nil, 'панель меню', nav.side, p.x, p.y, h, list)
-    ui.protect(nil, 'окно меню', drawBody, list, p.x + nav.WIDE * S, p.y, w - nav.WIDE * S)
+    if G.prank.busy() then
+        if not ui.protect(nil, 'шутка', G.prank.draw, p.x, p.y, w, h) then G.prank.closed() end
+    else
+        ui.protect(nil, 'снег', G.snow.block)
+        ui.protect(nil, 'панель меню', nav.side, p.x, p.y, h, list)
+        ui.protect(nil, 'окно меню', drawBody, list, p.x + nav.WIDE * S, p.y, w - nav.WIDE * S)
+    end
     menu.busy = raw.GetIO().WantTextInput or ui.popup -- Esc сначала для них
 
     if part == 1 and not menu.moving then

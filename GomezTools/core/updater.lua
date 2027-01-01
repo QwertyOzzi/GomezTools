@@ -525,9 +525,10 @@ function updater.restart()
     end)
 end
 
--- Кнопка «Обновить». again: поставить заново ту же версию.
+-- Кнопка «Обновить». again: поставить заново ту же версию из «Загрузок», 'github': оттуда.
 function updater.install(again)
     local entry = again and updater.same or updater.found
+    if again == 'github' then entry = { version = G.version, github = true, branch = 'main' } end
     if not entry then return end
     updater.from = entry.github and 'github' or 'folder'
     run(entry.version, function()

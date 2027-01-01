@@ -69,6 +69,7 @@ local TOOLS = {
         { 1213, 158, 1196, 153, 1176.5, 150 }, { 1157, 147, 1142, 142, 1142, 125 }, { 1142, 109, 1156, 100, 1178, 100 }, { 1191, 100, 1201, 105, 1208, 115 } },
 }
 local EYES = { 50, 95 }
+local NAIL = 766
 
 local function points(line)
     local list, i = { loop = line.loop, length = 0, from = math.huge }, 1
@@ -112,7 +113,9 @@ local DRAW, SPREAD = 0.55, 0.6       -- сек на всё слово и как�
 
 -- Слово высотой h пикселей, вернёт ширину. age: сколько секунд оно на экране. Сначала рисуется линией
 -- слева направо, потом бот открывает глаза и изредка моргает. Без age стоит спокойно.
+-- Файлы тулса кто-то менял (core\prank.lua): бот смотрит исподлобья, а tools висит на одном гвозде.
 function logo.word(x, y, h, age)
+    local hurt = G.prank and G.prank.on
     local k = h / logo.H
     local wide = max(1.4, LINE * k)
     if wide > 1.7 then wide = floor(wide + 0.5) end
@@ -122,6 +125,14 @@ function logo.word(x, y, h, age)
     local function put(i, px, py)
         local n = py < 100 and 1 or py < 150 and 2 or 3
         point(i, x + (px + LEFT) * k, level[n] + (py - LEVELS[n]) / 50 * (level[n + 1] - level[n]))
+    end
+    local function hang(count) -- повернуть точки вокруг гвоздя, он у левого края перекладины буквы t
+        local a = 0.17 + 0.035 * math.sin(os.clock() * 2.1)
+        local nx, ny, c, s = x + (NAIL + LEFT) * k, level[2], math.cos(a), math.sin(a)
+        for i = 0, count - 1 do
+            local dx, dy = buffer[i].x - nx, buffer[i].y - ny
+            point(i, nx + dx * c - dy * s, ny + dx * s + dy * c)
+        end
     end
     local at = age and age / DRAW or 1
     local function draw(set, ink)
@@ -139,6 +150,7 @@ function logo.word(x, y, h, age)
                 count = count + 1
                 if p[3] > rest then break end
             end
+            if hurt and set == TOOLS then hang(count) end
             if part >= 1 and line.loop then stroke(count - 1, wide, ink, true) elseif part > 0 then stroke(count, wide, ink) end
         end
     end
@@ -146,7 +158,8 @@ function logo.word(x, y, h, age)
     draw(TOOLS, ui.c(SECOND))
     local open = age and logo.awake(age - DRAW) or 1
     if at >= 1 then
-        local ink = ui.c(theme.eye())
+        local ink = ui.c(hurt and 'err' or theme.eye())
+        if hurt then open = open * 0.5 end
         for _, ex in ipairs(EYES) do eye(x + (ex + LEFT) * k, level[2], wide, max(36 * k, wide * 1.5), open, ink) end
     end
     return logo.W * k
@@ -158,7 +171,7 @@ local QUARTER = {}
 for i = 0, 8 do QUARTER[i] = math.cos(math.rad(i * 11.25)) end
 
 -- Бот в квадрате size на size, прямые линии точно в пикселях. o: ink и eye цвета, open насколько открыты
--- глаза, bad глаза крестиками, bold линия толще (мельче 21 пикселя она такая всегда).
+-- глаза, bad глаза крестиками, angry нахмурился, bold линия толще (мельче 21 пикселя она такая всегда).
 function logo.bot(x, y, size, o)
     o = o or {}
     x, y, size = floor(x + 0.5), floor(y + 0.5), floor(size + 0.5)
@@ -197,6 +210,12 @@ function logo.bot(x, y, size, o)
             end
         else
             eye(ex, middle, wide, tall, o.open or 1, look)
+            if o.angry then -- брови сходятся к середине
+                local side = at < 0.5 and -1 or 1
+                point(0, ex + side * tall * 0.5, middle - tall * 0.78)
+                point(1, ex - side * tall * 0.4, middle - tall * 0.36)
+                stroke(2, wide * 0.7, ink)
+            end
         end
     end
 end

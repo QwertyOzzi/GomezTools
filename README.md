@@ -40,7 +40,7 @@
 
 1. Скачай [архив](https://github.com/QwertyOzzi/GomezTools/archive/refs/heads/main.zip).
 2. Закрой игру и положи из архива в папку `moonloader` файл `GomezTools.lua` и папку `GomezTools`.
-3. Зайди на сервер и напиши `/gomez` или нажми F11.
+3. Зайди на сервер и напиши `/gomez` или нажми F3.
 
 Старые отдельные скрипты (ArizonaHUD, NickHighlight, ArzAntiAFK, cOBS, GovScheduler, AutoTT, Arizona Dialog Reborn) GomezTools выключит сам и заберёт их настройки.
 

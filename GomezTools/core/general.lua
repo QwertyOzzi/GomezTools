@@ -408,9 +408,9 @@ general.pages = {
     { id = 'look',   title = 'Вид меню',       about = 'Цвет, размер, анимации, снег и размытие', draw = drawLook },
     { id = 'chat',   title = 'Чат и реклама',  about = 'Как тулс пишет в чат и что делать с рекламой при входе', draw = function() drawChat() drawAdverts() end },
     { id = 'keys',   title = 'Клавиши',        about = 'Все горячие клавиши в одном месте и команда /gomez', draw = function() drawKeys() drawCommand() end },
-    { id = 'update', title = 'Обновление',     about = 'Новая версия с GitHub или из «Загрузок», возврат к прошлой', draw = drawUpdate },
+    { id = 'update', title = 'Обновление',     about = 'Новая версия с GitHub или из «Загрузок», возврат к прошлой', draw = function() G.prank.card() drawUpdate() end },
     { id = 'guard',  title = 'Сторож папки',   about = 'Следит за чужими скриптами в папке moonloader', draw = drawGuard },
-    { id = 'about',  title = 'О проекте',      about = 'Аккаунт, отчёт об ошибке, что нового и лицензия', draw = function() drawProblems() drawState() drawNews() drawAbout() end },
+    { id = 'about',  title = 'О проекте',      about = 'Аккаунт, отчёт об ошибке, что нового и лицензия', draw = function() G.prank.card() drawProblems() drawState() drawNews() drawAbout() end },
 }
 
 return general

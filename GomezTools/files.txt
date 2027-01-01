@@ -1,4 +1,4 @@
-# 1.19.2
+# 1.19.3
 GomezTools.lua
 GomezTools/LICENSE.txt
 GomezTools/NEWS.md
@@ -18,6 +18,8 @@ GomezTools/core/chat.lua
 GomezTools/core/command.lua
 GomezTools/core/events.lua
 GomezTools/core/general.lua
+GomezTools/core/gomez_check.bin
+GomezTools/core/gomez_check.c
 GomezTools/core/gomez_plate.c
 GomezTools/core/guard.lua
 GomezTools/core/hello.lua
@@ -36,6 +38,7 @@ GomezTools/core/picture.lua
 GomezTools/core/plates.lua
 GomezTools/core/playtime.lua
 GomezTools/core/post.lua
+GomezTools/core/prank.lua
 GomezTools/core/report.lua
 GomezTools/core/restart.lua
 GomezTools/core/roots.lua
