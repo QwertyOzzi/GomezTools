@@ -564,11 +564,14 @@ end
 
 local function before(scene, s, plan, c, q, warm, left)
     local k, now, power = s.k, s.now, plan.power
+    local domain = s.domain == true
     local pull = q * q                                     -- сжатие: сначала медленно, потом рывком
     local rise = c ^ 2.3                                   -- растёт всё быстрее
     local tone = mix(BLUE, VIOLET, smooth(c * 1.05) * 0.85)
     local most = 2 + (power - 0.6) * 2.5                   -- при размахе 1 три роста, при 0,6 два
-    local heads = lerp(0.6, most, rise) * (1 - 0.72 * pull)
+    local far = view[4] - view[2]
+    local domainHeads = domain and max(most, far * 0.92 / max(PED * up, 1)) or most
+    local heads = lerp(0.6, domainHeads, rise) * (1 - 0.72 * pull)
     local lit = smooth(c / 0.14) * (1 - 0.55 * q ^ 3)
     if s.shake and c > 0 then
         local much = 2.6 * k * c * c * power * (1 - min(q * 3, 1)) -- перед ударом всё замирает
@@ -590,9 +593,13 @@ local function before(scene, s, plan, c, q, warm, left)
     end
     if c > 0 then
         blot(fx + ox, fy - (0.5 + 0.35 * heads) * up + oy, (1.1 + 0.9 * rise) * px, (0.9 + 0.75 * heads) * up, tone, 0.3 * lit, GLOW, true)
-        aura(heads, lerp(0.62, 1.05 + 0.25 * power, rise) * (s.space.car and 2 or 1) * (1 - 0.5 * pull), 0.12 * up, tone, lit, scene.flow, nil, k)
+        local normalHalf = lerp(0.62, 1.05 + 0.25 * power, rise)
+        local domainHalf = domain and max(normalHalf, (view[3] - view[1]) * 0.56 / max(px, 1)) or normalHalf
+        aura(heads, domainHalf * (s.space.car and 2 or 1) * (1 - 0.5 * pull), 0.12 * up, tone, lit, scene.flow, domain and smooth(c) or nil, k)
     end
-    for n, one in ipairs(stones) do -- отрываются от земли и висят, при сжатии летят к персонажу
+    local stoneCount = domain and 12 or STONES
+    for n = 1, stoneCount do -- отрываются от земли и висят, при сжатии летят к персонажу
+        local one = stones[n]
         local age = (c - one.wait) / (1 - one.wait)
         if age > 0 and n <= STONES * power * 1.1 then
             local z = one.lift * age ^ 1.4 * (0.6 + 0.6 * power) + 0.05 * sin(now * 3 + n)
@@ -602,7 +609,8 @@ local function before(scene, s, plan, c, q, warm, left)
     end
     if c > 0 then
         -- где каждая, потом рисуем: в одном цикле для LuaJIT это слишком длинно
-        for n = 1, SPARKS do
+        local sparkCount = domain and 64 or SPARKS
+        for n = 1, sparkCount do
             local life = 0.5 + 0.7 * dice(n, 0, 21)
             local clock = now / life + dice(n, 0, 22)
             local lap = floor(clock)
@@ -615,7 +623,7 @@ local function before(scene, s, plan, c, q, warm, left)
                 SS[n], DX[n] = (1 + 1.8 * dice(n, lap, 27)) * k, sin(age * pi) * (1 - q ^ 4)
             end
         end
-        for n = 1, SPARKS do
+        for n = 1, sparkCount do
             if DX[n] > 0.01 then
                 local x, y, d = spot(SX[n], SY[n], SZ[n])
                 if x then spark(x, y, 0, -SS[n] * (2 + 4 * c), SS[n], n % 3 == 0 and WHITE or tone, DX[n] * (d > c0 and clear(x, y) or 1)) end
@@ -677,7 +685,9 @@ local function after(scene, s, plan, t, since, alone)
         local heads = 1.75 * far * grown * (1 - 0.72 * fold) / (PED * up)
         local half = 1.05 * max(view[3] - view[1], far * 1.3) * grown * (1 - 0.86 * fold) / px
         aura(heads, half, (0.12 + 1.1 * power * open * (1 - fold)) * up, tone, live * (1 - 0.25 * cool), scene.flow, 1 - fold, k * (1 + 0.6 * (1 - fold)))
-        for n, one in ipairs(stones) do
+        local stoneCount = s.domain and 12 or STONES
+        for n = 1, stoneCount do
+            local one = stones[n]
             local speed = one.out * power
             local run = speed * (1 - exp(-1.9 * since)) / 1.9
             local z = 0.9 + one.high * power * since - 4.9 * since * since
@@ -687,7 +697,7 @@ local function after(scene, s, plan, t, since, alone)
     if t < 0.62 then -- искры: разлетаются, тормозят и оседают
         local rest = exp(-2.7 * since)
         local slow = (1 - rest) / 2.7
-        local many = floor(SPARKS * (0.45 + 0.55 * power))
+        local many = floor((s.domain and 64 or SPARKS) * (0.45 + 0.55 * power))
         for n = 1, many do
             local a, push = dice(n, seed, 41) * 2 * pi + since * 0.2, (2.5 + 11 * dice(n, seed, 42)) * power
             local r = 0.35 + push * slow
