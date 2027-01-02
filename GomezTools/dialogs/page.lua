@@ -193,7 +193,7 @@ local function drawRing()
     ui.section('Как показывать')
     ui.slide('Размер', '100% как у Аризоны', cfg.ring, 'size', 60, 180, 5, '%d%%')
     if cfg.ring.look ~= 'ground' then ui.choice('Где', nil, ring.PLACES, cfg.ring, 'place') end
-    local anime = cfg.ring.look == 'ground' and cfg.ring.aura == 'anime'
+    local anime = cfg.ring.look == 'ground' and (cfg.ring.aura == 'anime' or cfg.ring.aura == 'domain')
     if cfg.ring.look == 'ground' then ui.choice('Аура', nil, ring.AURAS, cfg.ring, 'aura') end
     if not anime then ui.choice('Цвет', nil, ring.INKS, cfg.ring, 'ink') end -- у «Аниме» цвета свои
     ui.bool('Название дела', 'Что сейчас делаешь, так его называет сервер', cfg.ring, 'name')
