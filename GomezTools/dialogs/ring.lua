@@ -13,7 +13,7 @@ local look = ring.look
 
 ring.PLACES = { { 'center', 'По центру' }, { 'low', 'Пониже' } }
 ring.INKS = { { 'own', 'Свой у вида' }, { 'accent', 'Как у тулса' } }
-ring.AURAS = { { 'usual', 'Обычная' }, { 'anime', 'Аниме' } } -- аура у вида «Под ногами»
+ring.AURAS = { { 'usual', 'Обычная' }, { 'anime', 'Аниме' }, { 'domain', 'Аниме: Пространство' } } -- аура у вида «Под ногами»
 ring.FORCES = { { 'calm', 'Спокойно' }, { 'medium', 'Средне' }, { 'most', 'Максимум' } }
 
 local HIDE = '.progres-auction-bar{visibility:hidden!important}' -- так у Аризоны и написано, с одной s
@@ -31,7 +31,8 @@ local function spoil(why)
     U.log('таймер действия: аура «Аниме» сломалась, показываю обычную. ' .. tostring(why))
 end
 local function fancy()
-    if cfg().look ~= 'ground' or cfg().aura ~= 'anime' then broken = nil return end -- выбрали заново: пробуем ещё раз
+    local selected = cfg().aura
+    if cfg().look ~= 'ground' or (selected ~= 'anime' and selected ~= 'domain') then broken = nil return end -- выбрали заново: пробуем ещё раз
     if broken then return end
     if not anime then
         local ok, got = pcall(G.load, 'dialogs/ring_anime')
@@ -294,6 +295,7 @@ local function paint(now, screen) -- «Аниме»
         list = ui.list(), now = now, run = run, k = ui.S * size, view = { 0, 0, screen.x, screen.y }, floor = screen.y - 62 * ui.S, -- ниже плашка OBS
         space = metres(now), hidden = covered(), force = anime.FORCE[cfg().force], flash = cfg().flash, shake = cfg().shake,
         number = tostring(math.ceil(left)), name = cfg().name and run.name or nil, write = writer(FONTS, 31 * size / ui.font.ring.px * ui.S, 1),
+        domain = cfg().aura == 'domain',
     })
 end
 
@@ -355,7 +357,7 @@ local function preview(x, y, w, h, big)
     lap.off, lap.good = now >= lap.from + TOTAL and lap.from + TOTAL or nil, now >= lap.from + TOTAL
     anime.draw(mini, {
         list = ui.list(), now = now, run = lap, k = k * 0.8, view = { x - w / 2, y - h / 2, x + w / 2, y + h / 2 }, floor = y + h / 2, alone = true,
-        space = { x, 62 * k, 0, 0, cy, 0, 23 * k, -46 * k, 1, 0, 0, 0, px = 46 * k }, flash = true,
+        space = { x, 62 * k, 0, 0, cy, 0, 23 * k, -46 * k, 1, 0, 0, 0, px = 46 * k }, flash = true, domain = cfg().aura == 'domain',
     })
 end
 function ring.preview(id, x, y, w, h)
